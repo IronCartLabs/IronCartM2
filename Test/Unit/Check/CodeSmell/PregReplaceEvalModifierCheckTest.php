@@ -125,6 +125,48 @@ class PregReplaceEvalModifierCheckTest extends TestCase
         self::assertSame([], (new PregReplaceEvalModifierCheck($this->sandbox->walker()))->run());
     }
 
+    public function testFullyQualifiedCallFlagged(): void
+    {
+        // `\preg_replace(...)` lexes as one T_NAME_FULLY_QUALIFIED token on
+        // PHP 8, not T_NS_SEPARATOR + T_STRING (#240). IC-053 and IC-051
+        // had this fixture since #231; IC-054 did not.
+        $this->sandbox->writeFile(
+            'app/code/Acme/Bad/Qualified.php',
+            "<?php\nnamespace Acme\\Bad;\nclass Qualified { public function go(string \$s): string"
+            . " { return \\preg_replace('/foo/e', 'evil()', \$s); } }\n"
+        );
+
+        $findings = (new PregReplaceEvalModifierCheck($this->sandbox->walker()))->run();
+
+        self::assertCount(1, $findings);
+        self::assertSame(PregReplaceEvalModifierCheck::ID, $findings[0]['id']);
+        self::assertSame(3, $findings[0]['evidence']['line']);
+    }
+
+    public function testFullyQualifiedCallWithoutEModifierIgnored(): void
+    {
+        $this->sandbox->writeFile(
+            'app/code/Acme/Ok/Qualified.php',
+            "<?php\nnamespace Acme\\Ok;\nclass Qualified { public function go(string \$s): string"
+            . " { return \\preg_replace('/foo/i', 'bar', \$s); } }\n"
+        );
+
+        self::assertSame([], (new PregReplaceEvalModifierCheck($this->sandbox->walker()))->run());
+    }
+
+    public function testMultiSegmentQualifiedCallNotFlagged(): void
+    {
+        // `\Acme\Lib\preg_replace(...)` is a namespaced function, not the
+        // global preg_replace().
+        $this->sandbox->writeFile(
+            'app/code/Acme/Ok/Namespaced.php',
+            "<?php\nnamespace Acme\\Ok;\nclass Namespaced { public function go(string \$s): string"
+            . " { return \\Acme\\Lib\\preg_replace('/foo/e', 'x', \$s); } }\n"
+        );
+
+        self::assertSame([], (new PregReplaceEvalModifierCheck($this->sandbox->walker()))->run());
+    }
+
     public function testVendorTreeNotWalked(): void
     {
         $this->sandbox->writeFile(
