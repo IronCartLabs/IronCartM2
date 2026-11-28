@@ -71,7 +71,7 @@ class PrivateNetworkDestinationCheck implements CheckInterface
     public function run(): array
     {
         if (!$this->reader->isWebhooksModulePresent()) {
-            return [];
+            return $this->reader->unreadableFindings(self::ID, self::REMEDIATION_URL);
         }
 
         $offenders = [];
