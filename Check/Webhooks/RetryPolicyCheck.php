@@ -20,8 +20,9 @@
  * unrelated webhook misconfiguration (see IC-090, IC-093).
  *
  * Reads from local DB only via {@see WebhookSubscriptionReader}. No
- * outbound network. Silent no-op when the Adobe Commerce Webhooks module
- * is not installed.
+ * outbound network. Silent when the Adobe Commerce Webhooks module
+ * is not enabled; an `info` "not checked" finding when it is enabled but
+ * its hooks cannot be read (see {@see WebhookSubscriptionReader}).
  *
  * @copyright Copyright (c) Ironcart (https://ironcart.dev)
  * @license   MIT
@@ -56,7 +57,7 @@ class RetryPolicyCheck implements CheckInterface
     public function run(): array
     {
         if (!$this->reader->isWebhooksModulePresent()) {
-            return [];
+            return $this->reader->unreadableFindings(self::ID, self::REMEDIATION_URL);
         }
 
         $offenders = [];

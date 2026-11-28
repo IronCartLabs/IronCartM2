@@ -24,6 +24,20 @@
  *
  * Read-only. No outbound network. No writes to the DB.
  *
+ * Unverified dependency (#240). The collection class named below could not
+ * be confirmed. `magento/commerce-webhooks` is not on Packagist or the
+ * Mage-OS mirror, its source is not public, and a GitHub code search finds
+ * the class name only in this module. Adobe's documentation describes a
+ * different data model: hooks are declared in `webhooks.xml` (or in the
+ * Admin on Adobe Commerce as a Cloud Service) with `url`, `timeout`,
+ * `softTimeout`, `ttl` and `sslVerification`; signing is one store-wide
+ * key pair; there are no per-hook secret or retry settings.
+ *
+ * So when the class is missing the reader cannot tell "no webhooks" from
+ * "webhooks it does not know how to read". {@see unreadableFindings()} keeps
+ * those apart: silent when `Magento_AdobeCommerceWebhooks` is not enabled,
+ * an `info` "not checked" finding when it is.
+ *
  * @copyright Copyright (c) Ironcart (https://ironcart.dev)
  * @license   MIT
  */
@@ -32,12 +46,16 @@ declare(strict_types=1);
 
 namespace IronCart\Scan\Check\Webhooks;
 
+use IronCart\Scan\Check\Finding;
+use IronCart\Scan\Report\Severity;
 use Magento\Framework\App\ObjectManager;
+use Magento\Framework\Module\ModuleListInterface;
+use Throwable;
 
 /**
  * Read normalised webhook subscriptions from Adobe Commerce Webhooks.
  *
- * Production callers leave the constructor parameter null — the reader
+ * Production callers leave the factory parameter null — the reader
  * resolves the collection factory via ObjectManager when present and
  * returns an empty list when the module is absent. Unit tests inject a
  * duck-typed factory stub directly.
@@ -53,11 +71,64 @@ class WebhookSubscriptionReader
         'Magento\\AdobeCommerceWebhooks\\Model\\ResourceModel\\Subscription\\CollectionFactory';
 
     /**
-     * @param object|null $subscriptionCollectionFactory Test seam; production leaves null.
+     * Module name of Adobe Commerce Webhooks, as used in Adobe's
+     * documentation (`urn:magento:module:Magento_AdobeCommerceWebhooks:etc/webhooks.xsd`).
+     */
+    public const WEBHOOKS_MODULE = 'Magento_AdobeCommerceWebhooks';
+
+    /**
+     * @param ModuleListInterface $moduleList
+     * @param object|null         $subscriptionCollectionFactory Test seam; production leaves null.
      */
     public function __construct(
+        private readonly ModuleListInterface $moduleList,
         private readonly ?object $subscriptionCollectionFactory = null
     ) {
+    }
+
+    /**
+     * Return whether the `Magento_AdobeCommerceWebhooks` module is enabled,
+     * whether or not its subscriptions can be read.
+     */
+    public function isWebhooksModuleEnabled(): bool
+    {
+        try {
+            return (bool) $this->moduleList->has(self::WEBHOOKS_MODULE);
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * What an IC-09x check returns when {@see isWebhooksModulePresent()} is
+     * false.
+     *
+     * Webhooks module not enabled: nothing to check, no findings (the pack
+     * stays silent on stores that do not use webhooks). Module enabled but
+     * the subscription collection is unavailable: one `info` finding saying
+     * the check did not run, so the report does not read as a pass.
+     *
+     * @return list<array{id:string,title:string,severity:string,evidence:mixed,remediation_url:string}>
+     */
+    public function unreadableFindings(string $checkId, string $remediationUrl): array
+    {
+        if (!$this->isWebhooksModuleEnabled()) {
+            return [];
+        }
+
+        return [
+            Finding::make(
+                id: $checkId,
+                title: 'Webhooks not checked (Adobe Commerce Webhooks is enabled but its hooks could not be read)',
+                severity: Severity::INFO,
+                evidence: [
+                    'status' => 'subscriptions_unreadable',
+                    'module' => self::WEBHOOKS_MODULE,
+                    'expected_class' => self::SUBSCRIPTION_FACTORY_FQCN,
+                ],
+                remediationUrl: $remediationUrl
+            ),
+        ];
     }
 
     /**
