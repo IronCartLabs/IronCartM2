@@ -18,14 +18,18 @@
  /
  / Timing values are the ones Magento_Cron ships for its `default` group.
  / `use_separate_process` is 1, as in Magento's own `index` and
- / `consumers` groups: a scan, and the queue drain that can hold a tick
- / for up to 55 seconds, then run in their own PHP process and cannot
- / delay or take down the store's other cron jobs.
+ / `consumers` groups, so the module's jobs run in their own PHP process
+ / and cannot delay or take down the store's other cron jobs. That
+ / matters for the queue drain: on an empty queue Magento's consumer
+ / waits for a message (deployment config
+ / `queue/consumers_wait_for_messages`, default 1), so the drain job can
+ / stay `running` for a long time. Observed on Magento 2.4.8-p2 in CI;
+ / the upload job then runs from the next cron tick.
  /
  / tests/sandbox/cron-schedule-integration.sh asserts on a real Magento
- / that `bin/magento cron:run` creates cron_schedule rows for both jobs,
- / and CronConfigDefaultsTest fails if a crontab.xml group is ever left
- / undeclared again.
+ / that `bin/magento cron:run` creates cron_schedule rows for both jobs
+ / and that the upload job reaches status `success`. CronConfigDefaultsTest
+ / fails if a crontab.xml group is ever left undeclared again.
 -->
 <config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Cron:etc/cron_groups.xsd">
