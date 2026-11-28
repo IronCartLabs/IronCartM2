@@ -28,10 +28,11 @@
  * be confirmed. `magento/commerce-webhooks` is not on Packagist or the
  * Mage-OS mirror, its source is not public, and a GitHub code search finds
  * the class name only in this module. Adobe's documentation describes a
- * different data model: hooks are declared in `webhooks.xml` (or in the
- * Admin on Adobe Commerce as a Cloud Service) with `url`, `timeout`,
- * `softTimeout`, `ttl` and `sslVerification`; signing is one store-wide
- * key pair; there are no per-hook secret or retry settings.
+ * different data model: hooks are declared in `webhooks.xml`, or created
+ * through `POST /V1/webhooks/subscribe` (PaaS from package 1.13.0) or the
+ * Admin (Adobe Commerce as a Cloud Service), with `url`, `timeout`,
+ * `soft_timeout`, `ttl` and friends; signing is one store-wide key pair;
+ * no per-hook secret or retry setting is documented.
  *
  * So when the class is missing the reader cannot tell "no webhooks" from
  * "webhooks it does not know how to read". {@see unreadableFindings()} keeps
