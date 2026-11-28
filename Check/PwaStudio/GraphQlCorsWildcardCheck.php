@@ -5,10 +5,24 @@
  *
  * PWA Studio storefronts almost always run on a different origin to
  * the Magento backend (Vercel-hosted `shop.example.com` talking to
- * `magento.example.com/graphql`). The merchant has to tell Magento
- * which origins may issue credentialed GraphQL requests via
- * `web/graphql/cors_allowed_origins` — and the path of least
- * resistance under deadline pressure is to set it to `*`.
+ * `magento.example.com/graphql`), so something has to answer the
+ * browser's CORS preflight — and the path of least resistance under
+ * deadline pressure is to allow `*`.
+ *
+ * Where the setting lives. Magento itself has no CORS support for
+ * `/graphql`: no file in Magento 2.4.4 through 2.4.7 mentions
+ * `cors_allowed_origins`. The path `web/graphql/cors_allowed_origins`
+ * belongs to the third-party module `Graycore_Cors`
+ * (`graycore/magento2-cors`), the usual way PWA Studio stores add CORS
+ * headers. That module reads the value as a comma-separated list and
+ * treats a bare `*` entry as "any origin"; every other entry is
+ * compared with the request's `Origin` header for an exact match.
+ *
+ * So the check only has something to read when `Graycore_Cors` is
+ * enabled. When it is not, the config value is inert whatever it holds,
+ * and CORS headers (if any) come from the web server or CDN, which a
+ * read-only scan of Magento cannot see. That case is reported as "not
+ * checked" at `info`.
  *
  * Wildcard CORS on `/graphql` is materially worse than wildcard CORS
  * on a generic REST endpoint: PWA Studio's Apollo client routinely
@@ -18,20 +32,14 @@
  * browser. Cart hijacking, order enumeration, customer profile reads
  * all become viable from a benign-looking external page.
  *
- * Two related config paths cover the surface depending on Magento
- * minor version:
- *
- *   - `web/graphql/cors_allowed_origins` (post-2.4.4 canonical)
- *   - `web/graphql/cors_max_age` (orthogonal — not checked here)
- *
  * We flag the wildcard `*`, the literal string `null`, and the
  * common typo `"*"` (with quotes baked into the value, observed in
- * one support ticket). Empty / unset is fine — Magento defaults to
- * no CORS exposure.
+ * one support ticket). Empty / unset is fine — `Graycore_Cors` then
+ * allows no origin.
  *
- * Read-only via `ScopeConfigInterface`. Only runs when
- * {@see PwaStudioDetector} reports PWA Studio is present — Luma
- * stores don't ship the `/graphql` consumer pattern so the false-
+ * Read-only via `ScopeConfigInterface` and `ModuleListInterface`. Only
+ * runs when {@see PwaStudioDetector} reports PWA Studio is present —
+ * Luma stores don't ship the `/graphql` consumer pattern so the false-
  * positive rate is too high there.
  *
  * @copyright Copyright (c) Ironcart (https://ironcart.dev)
@@ -46,6 +54,7 @@ use IronCart\Scan\Check\CheckInterface;
 use IronCart\Scan\Check\Finding;
 use IronCart\Scan\Report\Severity;
 use Magento\Framework\App\Config\ScopeConfigInterface;
+use Magento\Framework\Module\ModuleListInterface;
 
 /**
  * IC-923 — GraphQL CORS allows any origin.
@@ -58,9 +67,15 @@ class GraphQlCorsWildcardCheck implements CheckInterface
 
     public const CONFIG_CORS_ALLOWED_ORIGINS = 'web/graphql/cors_allowed_origins';
 
+    /**
+     * The module that owns {@see CONFIG_CORS_ALLOWED_ORIGINS}.
+     */
+    public const CORS_MODULE = 'Graycore_Cors';
+
     public function __construct(
         private readonly PwaStudioDetector $detector,
-        private readonly ScopeConfigInterface $scopeConfig
+        private readonly ScopeConfigInterface $scopeConfig,
+        private readonly ModuleListInterface $moduleList
     ) {
     }
 
@@ -68,6 +83,22 @@ class GraphQlCorsWildcardCheck implements CheckInterface
     {
         if (!$this->detector->isDetected()) {
             return [];
+        }
+
+        if (!$this->moduleList->has(self::CORS_MODULE)) {
+            return [
+                Finding::make(
+                    id: self::ID,
+                    title: 'GraphQL CORS not checked (Graycore_Cors is not enabled)',
+                    severity: Severity::INFO,
+                    evidence: [
+                        'status' => 'cors_module_absent',
+                        'module' => self::CORS_MODULE,
+                        'config_path' => self::CONFIG_CORS_ALLOWED_ORIGINS,
+                    ],
+                    remediationUrl: self::REMEDIATION_URL
+                ),
+            ];
         }
 
         $value = $this->scopeConfig->getValue(self::CONFIG_CORS_ALLOWED_ORIGINS);
