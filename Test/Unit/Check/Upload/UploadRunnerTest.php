@@ -29,6 +29,7 @@ use IronCart\Scan\Check\Upload\UploadConfig;
 use IronCart\Scan\Check\Upload\UploadPayloadBuilder;
 use IronCart\Scan\Check\Upload\UploadRunner;
 use IronCart\Scan\Check\Upload\UploadRunnerOutcome;
+use IronCart\Scan\Model\ModuleVersion;
 use IronCart\Scan\Report\Severity;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\App\ProductMetadataInterface;
@@ -274,6 +275,140 @@ class UploadRunnerTest extends TestCase
         self::assertSame('my-very-real-token', $client->invocations[0]['token']);
     }
 
+    public function testModuleVersionOnTheWireComesFromModuleVersion(): void
+    {
+        // #243 — `source`, `store.module_version` and the User-Agent all
+        // carry the version read through ModuleVersion (the test double
+        // returns `test-module-version`), not a literal.
+        $client = new FakeUploadClient();
+        $runner = $this->makeRunner(enabled: true, token: 'tok', client: $client);
+
+        $runner->run([]);
+
+        $invocation = $client->invocations[0];
+        self::assertSame('ironcart-magento-scan/test-module-version', $invocation['payload']['source']);
+        self::assertSame('test-module-version', $invocation['payload']['store']['module_version']);
+        self::assertSame('ironcart-magento-scan/test-module-version', $invocation['userAgent']);
+    }
+
+    public function testOutcomeIsMarkedSkippedOnlyWhenTheUploadGateIsOff(): void
+    {
+        // #243 — EXIT_OK covers both "uploaded" and "skipped because
+        // upload is disabled". Callers that report what happened (the
+        // cron log) need to tell them apart.
+        $disabled = $this->makeRunner(enabled: false, token: '', client: new FakeUploadClient())->run([]);
+        self::assertSame(UploadRunnerOutcome::EXIT_OK, $disabled->exitCode);
+        self::assertTrue($disabled->skipped);
+
+        $uploaded = $this->makeRunner(enabled: true, token: 'tok', client: new FakeUploadClient())->run([]);
+        self::assertSame(UploadRunnerOutcome::EXIT_OK, $uploaded->exitCode);
+        self::assertFalse($uploaded->skipped);
+
+        $misconfigured = $this->makeRunner(enabled: true, token: '', client: new FakeUploadClient())->run([]);
+        self::assertFalse($misconfigured->skipped);
+    }
+
+    public function testPlaintextAdminUsernamesAreRemovedFromTheUploadByDefault(): void
+    {
+        // #243 — `--include-usernames` puts plaintext usernames in the
+        // evidence of IC-011 / IC-012 / IC-013 / IC-014. They must not
+        // leave the store unless the caller opts in explicitly.
+        $client = new FakeUploadClient();
+        $runner = $this->makeRunner(enabled: true, token: 'tok', client: $client);
+
+        $outcome = $runner->run($this->findingsWithUsernames());
+
+        self::assertSame(UploadRunnerOutcome::EXIT_OK, $outcome->exitCode);
+        self::assertCount(1, $client->invocations);
+        $findings = $client->invocations[0]['payload']['findings'];
+
+        // IC-011 shape: flat `usernames` list next to counts.
+        self::assertSame(
+            ['stale_count' => 2, 'total_active' => 5, 'threshold_days' => 90],
+            $findings[0]['evidence']
+        );
+        // IC-012 shape: `username` nested in per-user records. The
+        // record list keeps its shape and its admin user IDs.
+        self::assertSame(
+            ['total_active' => 5, 'unenrolled_privileged' => [['user_id' => 3], ['user_id' => 7]]],
+            $findings[1]['evidence']
+        );
+        // IC-014 shape: truncated hashes stay, plaintext goes.
+        self::assertSame(
+            ['count' => 1, 'username_hashes' => ['0123456789abcdef']],
+            $findings[2]['evidence']
+        );
+
+        $serialised = json_encode($client->invocations[0]['payload'], JSON_THROW_ON_ERROR);
+        self::assertStringNotContainsString('alice.admin', $serialised);
+        self::assertStringNotContainsString('bob.backoffice', $serialised);
+        self::assertStringNotContainsString('"username"', $serialised);
+        self::assertStringNotContainsString('"usernames"', $serialised);
+    }
+
+    public function testPlaintextAdminUsernamesAreUploadedOnlyWithTheExplicitOptIn(): void
+    {
+        $client = new FakeUploadClient();
+        $runner = $this->makeRunner(enabled: true, token: 'tok', client: $client);
+        $input = $this->findingsWithUsernames();
+
+        $outcome = $runner->run($input, true);
+
+        self::assertSame(UploadRunnerOutcome::EXIT_OK, $outcome->exitCode);
+        $findings = $client->invocations[0]['payload']['findings'];
+        self::assertSame($input[0]['evidence'], $findings[0]['evidence']);
+        self::assertSame($input[1]['evidence'], $findings[1]['evidence']);
+        self::assertSame($input[2]['evidence'], $findings[2]['evidence']);
+    }
+
+    /**
+     * Findings shaped like the four admin checks emit them under
+     * `--include-usernames`.
+     *
+     * @return list<array{id:string,title:string,severity:string,evidence:mixed,remediation_url:string}>
+     */
+    private function findingsWithUsernames(): array
+    {
+        return [
+            [
+                'id' => 'IC-011',
+                'title' => '2 active admin user(s) have not logged in for over 90 days',
+                'severity' => Severity::MEDIUM,
+                'evidence' => [
+                    'stale_count' => 2,
+                    'total_active' => 5,
+                    'threshold_days' => 90,
+                    'usernames' => ['alice.admin', 'bob.backoffice'],
+                ],
+                'remediation_url' => 'https://ironcart.dev/docs/checks/IC-011',
+            ],
+            [
+                'id' => 'IC-012',
+                'title' => '2FA not configured for 2 of 5 active admin user(s)',
+                'severity' => Severity::CRITICAL,
+                'evidence' => [
+                    'total_active' => 5,
+                    'unenrolled_privileged' => [
+                        ['user_id' => 3, 'username' => 'alice.admin'],
+                        ['user_id' => 7, 'username' => 'bob.backoffice'],
+                    ],
+                ],
+                'remediation_url' => 'https://ironcart.dev/docs/checks/IC-012',
+            ],
+            [
+                'id' => 'IC-014.new-admin',
+                'title' => '1 new admin user(s) in the last 24h',
+                'severity' => Severity::HIGH,
+                'evidence' => [
+                    'count' => 1,
+                    'username_hashes' => ['0123456789abcdef'],
+                    'usernames' => ['alice.admin'],
+                ],
+                'remediation_url' => 'https://ironcart.dev/docs/checks/IC-014',
+            ],
+        ];
+    }
+
     public function testQuotaExceededExitsWithDedicatedCodeAndIncludesUpgradeUrl(): void
     {
         // v4 / IronCartWeb#1004 — the free-tier gate returns HTTP 402 with
@@ -375,14 +510,14 @@ class UploadRunnerTest extends TestCase
             $productMetadata,
             $lockReader,
             $scope,
-            'test-module-version'
+            $this->createConfiguredMock(ModuleVersion::class, ['get' => 'test-module-version'])
         );
 
         return new UploadRunner(
             $config,
             $payloadBuilder,
             $client,
-            'test-module-version'
+            $this->createConfiguredMock(ModuleVersion::class, ['get' => 'test-module-version'])
         );
     }
 

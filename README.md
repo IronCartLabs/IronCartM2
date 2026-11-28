@@ -25,7 +25,7 @@ Representative checks:
 - Content-Security-Policy posture probe against the storefront base URL
 - Webhook subscription hygiene (plaintext HTTP, missing signing secret, private-network destinations)
 
-All 43+ checks are included free under MIT.
+Every check registered in `etc/di.xml` is MIT-licensed code. One of them, the Recon file-integrity baseline diff, only reports with a Pro license.
 
 ### Check IDs
 
@@ -103,7 +103,7 @@ Every check is **read-only by default**. The module's outbound surface is intent
 
 1. **IC-080..IC-085 CSP posture pack**: issues **one HEAD request to the merchant's own storefront base URL** per scan. Gated by `LoopbackHostGuard` (loopback `localhost` / `127.0.0.1` / `*.localhost` / `::1`, RFC1918 / RFC3927 / RFC4193 private addresses, or exactly the hostname Magento has configured as its base URL; anything else is rejected before any socket is opened). UA `IronCart-Scan/<module-version> (security-posture-check)`, 5s timeout, zero redirects. No outbound calls leave the merchant's infrastructure.
 2. **IC-060 CVE cross-reference**: **opt-in, default OFF.** When the operator enables `ironcart_scan/cve/enabled` in Stores > Configuration > Ironcart > Scan, the check POSTs the installed Composer package list (name + version only; no PII, no domain, no admin username, no IP) to `https://ironcart.dev/api/cve` for OSV.dev cross-referencing. The hardened cURL client asserts the URL host equals `ironcart.dev` *before* opening a socket; it follows zero redirects, constrains protocols to HTTP / HTTPS, sends no cookies, applies a 10s connect / 30s total timeout, and sends UA `IronCart-Scan/<module-version> (cve-cross-reference)`. Transport failure emits one `IC-061` LOW finding and continues the scan. Payloads with > 500 packages are batched into 200-package chunks.
-3. **`bin/magento ironcart:scan --upload`** (optional): one HTTPS POST to `https://ironcart.dev/api/scan/ingest` after a scan, gated by `ironcart_scan/upload/enabled` (default `0`). Host-pinned to `ironcart.dev`, full TLS verification, `FOLLOWLOCATION=0`, HTTPS-only protocol set. Payload contains findings, composer package list, Magento version + edition, and the store base URL; **never** the admin email or any customer / order PII. See [docs/UPLOAD.md](docs/UPLOAD.md).
+3. **`bin/magento ironcart:scan --upload`** (optional): one HTTPS POST to `https://ironcart.dev/api/scan/ingest` after a scan, gated by `ironcart_scan/upload/enabled` (default `0`). Host-pinned to `ironcart.dev`, full TLS verification, `FOLLOWLOCATION=0`, HTTPS-only protocol set. Payload contains findings with their evidence, the composer package list, Magento version + edition, the module version, the store base URL and, if one is configured, the Pro license blob; **never** the admin email or any customer / order PII. Plaintext admin usernames are sent only with the separate `--upload-usernames` opt-in. See [docs/UPLOAD.md](docs/UPLOAD.md).
 4. **Continuous monitoring cron** (optional): Magento cron job `ironcart_scan_upload_cron` runs `bin/magento ironcart:scan --upload` on the operator-configured schedule (default daily at 03:00 store time). Gated by `ironcart_scan/cron/enabled` (default `0`) AND requires the `--upload` flow above to be enabled. **Outbound only**: the merchant store never accepts inbound connections from ironcart.dev. The merchant controls when scans run by editing the schedule in admin. See [Continuous monitoring](#continuous-monitoring-optional) below.
 
 ## Install
@@ -140,7 +140,8 @@ bin/magento ironcart:scan --upload --format=json
 
 The command prints `Scan uploaded: <view_url>` after a successful upload.
 
-**What gets sent:** scan findings, composer package list, Magento version + edition, store base URL.<br/>
+**What gets sent:** every finding (check ID, severity, title, remediation URL and the finding's evidence), the composer package list (names and versions), Magento version + edition, the module version, the store base URL and, if one is configured and valid, your Pro license blob. Evidence is what the check recorded, so it can include file paths, config values, admin user IDs (IC-012) and, from IC-014, truncated SHA-256 hashes of admin usernames and admin login IP prefixes.<br/>
+**Admin usernames:** plaintext admin usernames are **not** sent by default, even when you pass `--include-usernames`; that flag only adds them to the local report. They are uploaded only if you also pass `--upload-usernames`. The scheduled (cron) scan never sends them.<br/>
 **What is NEVER sent:** your Magento admin email, customer / order PII, secrets from `app/etc/env.php`, or any session cookies.
 
 The free tier allows 3 lifetime uploads. For continuous monitoring, multi-channel notifications, and additional server-side external scan checks, pair the module with a Recon subscription on ironcart.dev.
@@ -171,13 +172,11 @@ The module ships a Magento cron job that runs `bin/magento ironcart:scan --uploa
 4. Optionally edit **Schedule (crontab expression)**. Defaults to `0 3 * * *` (daily at 03:00 store-server time). Standard crontab syntax, re-read on every cron tick (no `cron:install` reboot needed).
 5. Save and flush config (`bin/magento cache:flush config`).
 
-Manual trigger for testing:
+The job runs in the `ironcart_scan` cron group, declared in `etc/cron_groups.xml`. Releases v1.2.0 to v1.6.3 shipped without that file, so Magento never scheduled the job and the scheduled scan did not run on those versions ([#243](https://github.com/IronCartLabs/IronCartM2/issues/243)).
 
-```bash
-bin/magento cron:run --group=ironcart_scan
-```
+`bin/magento cron:run --group=ironcart_scan` only runs jobs whose scheduled time has arrived, so it is not a manual trigger. To test the upload now, run `bin/magento ironcart:scan --upload`. To confirm the job is being scheduled, look for `ironcart_scan_upload_cron` rows in the `cron_schedule` table shortly before the scheduled time (Magento schedules 20 minutes ahead).
 
-Each run logs a single success or failure line to `var/log/ironcart_scan.log`:
+Each run logs a single outcome line to `var/log/ironcart_scan.log`:
 
 ```
 [2026-05-17T03:00:01+00:00] ironcart_scan_cron.INFO: IronCart_Scan: cron upload run starting (continuous monitoring).
@@ -190,11 +189,17 @@ If your free-tier quota on ironcart.dev is exhausted, the cron logs an "upgrade 
 [2026-05-17T03:00:04+00:00] ironcart_scan_cron.WARNING: IronCart_Scan: cron upload blocked (upgrade required) {"upgrade_url":"https://ironcart.dev/pricing?from=cron-402","category":"quota_exceeded"}
 ```
 
+If the cron is enabled but **Enable scan upload to ironcart.dev** is No, the scan runs, nothing is sent, and the log says so instead of reporting success:
+
+```
+[2026-05-17T03:00:04+00:00] ironcart_scan_cron.WARNING: IronCart_Scan: cron scan ran but the upload was skipped — Scan Upload is disabled (ironcart_scan/upload/enabled or IRONCART_SCAN_UPLOAD_ENABLED). Nothing was sent to ironcart.dev and the result was not stored. Enable Scan Upload, or turn Continuous Monitoring off.
+```
+
 Full documentation: [ironcart.dev/docs/scanner/continuous-monitoring](https://ironcart.dev/docs/scanner/continuous-monitoring).
 
 ## Running scans asynchronously
 
-The admin **Run Scan Now** button (Stores > Ironcart > Scans > Run Scan Now) and the continuous-monitoring cron both enqueue scans via Magento's DB message queue rather than running them inline. The queued row is created up-front so the admin grid shows it immediately, then a **queue consumer** picks it up and runs the actual checks.
+The admin **Run Scan Now** button (System > Tools > Security Scans > Run Scan Now) enqueues a scan via Magento's DB message queue rather than running it inline. The queued row is created up-front so the admin grid shows it immediately, then a **queue consumer** picks it up and runs the actual checks. (The continuous-monitoring cron does not use the queue: it runs the scan inline and uploads it, and writes no row to the admin grid.)
 
 As long as Magento's own cron is running (`bin/magento cron:install`, the standard Magento prerequisite), queued scans drain automatically — the module ships its own cron job (`ironcart_scan_consumer_drain`, in `etc/crontab.xml`) that drives `ironcartScanRunConsumer` every minute. **No `app/etc/env.php` changes required.**
 

@@ -19,10 +19,12 @@
  / Ironcart → Scan → Continuous Monitoring` rewrite the crontab without
  / editing this file.
  /
- / The group name `ironcart_scan` shows up in the `cron_schedule` table
- / and lets operators trigger out-of-band runs with
- / `bin/magento cron:run` (with `group=ironcart_scan`). It is the same group
- / the integration AC in #64 asserts against.
+ / The `ironcart_scan` group MUST be declared in etc/cron_groups.xml.
+ / Magento generates no cron_schedule rows for an undeclared group, so
+ / without that file neither job below ever runs (#243; the module
+ / shipped that way from v1.2.0 to v1.6.3). `bin/magento cron:run` with
+ / `group=ironcart_scan` processes only this group, and like any cron
+ / run it executes only jobs whose scheduled time has arrived.
 -->
 <config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Cron:etc/crontab.xsd">

@@ -20,6 +20,7 @@ declare(strict_types=1);
 
 namespace IronCart\Scan\Check\Upload;
 
+use IronCart\Scan\Model\ModuleVersion;
 use Throwable;
 
 /**
@@ -45,7 +46,7 @@ class UploadRunner
         private readonly UploadConfig $config,
         private readonly UploadPayloadBuilder $payloadBuilder,
         private readonly UploadClient $client,
-        private readonly string $moduleVersion
+        private readonly ModuleVersion $moduleVersion
     ) {
     }
 
@@ -59,15 +60,22 @@ class UploadRunner
      *     evidence:mixed,
      *     remediation_url:string
      * }> $findings
+     * @param bool $includeUsernames Upload plaintext admin usernames found in finding
+     *                               evidence. Default false: the payload builder removes
+     *                               them, and this runner refuses to send a payload that
+     *                               still carries one. The cron never passes true.
      */
-    public function run(array $findings): UploadRunnerOutcome
+    public function run(array $findings, bool $includeUsernames = false): UploadRunnerOutcome
     {
         // Gate 1 — opt-in default OFF. Never opens a socket.
         if (!$this->config->isEnabled()) {
             return new UploadRunnerOutcome(
                 UploadRunnerOutcome::EXIT_OK,
                 'Upload disabled (admin → Stores → Configuration → Ironcart → Scan Upload → Enable). Skipping.',
-                ''
+                '',
+                null,
+                null,
+                true
             );
         }
 
@@ -86,7 +94,7 @@ class UploadRunner
         // Build payload. Module-side size guards short-circuit before
         // any socket work.
         try {
-            $payload = $this->payloadBuilder->build($findings);
+            $payload = $this->payloadBuilder->build($findings, $includeUsernames);
         } catch (PayloadTooLargeException $e) {
             return new UploadRunnerOutcome(
                 UploadRunnerOutcome::EXIT_MISCONFIGURED,
@@ -104,8 +112,13 @@ class UploadRunner
         // Hard invariant — no admin email / operator email anywhere in
         // the payload tree. This is a defense-in-depth check in case a
         // future refactor accidentally re-adds the field; the IronCartWeb
-        // ingest endpoint will also 422 on these keys.
-        if (!$this->assertNoPiiKeys($payload)) {
+        // ingest endpoint will also 422 on these keys. Plaintext admin
+        // usernames join the forbidden set unless the operator opted in
+        // to uploading them (#243).
+        $forbiddenKeys = $includeUsernames
+            ? self::FORBIDDEN_PAYLOAD_KEYS
+            : array_merge(self::FORBIDDEN_PAYLOAD_KEYS, UploadPayloadBuilder::USERNAME_EVIDENCE_KEYS);
+        if (!$this->assertNoPiiKeys($payload, $forbiddenKeys)) {
             return new UploadRunnerOutcome(
                 UploadRunnerOutcome::EXIT_MISCONFIGURED,
                 '',
@@ -119,7 +132,7 @@ class UploadRunner
             $this->config->endpoint(),
             $payload,
             $token,
-            'ironcart-magento-scan/' . $this->moduleVersion,
+            'ironcart-magento-scan/' . $this->moduleVersion->get(),
             $this->config->allowedHost()
         );
 
@@ -155,21 +168,21 @@ class UploadRunner
 
     /**
      * Walk the payload recursively and reject any nested key from the
-     * `FORBIDDEN_PAYLOAD_KEYS` list. Returns true if the payload is
-     * clean.
+     * given forbidden list. Returns true if the payload is clean.
      *
-     * @param mixed $node
+     * @param mixed        $node
+     * @param list<string> $forbiddenKeys Lower-case key names.
      */
-    private function assertNoPiiKeys(mixed $node): bool
+    private function assertNoPiiKeys(mixed $node, array $forbiddenKeys): bool
     {
         if (!is_array($node)) {
             return true;
         }
         foreach ($node as $key => $value) {
-            if (is_string($key) && in_array(strtolower($key), self::FORBIDDEN_PAYLOAD_KEYS, true)) {
+            if (is_string($key) && in_array(strtolower($key), $forbiddenKeys, true)) {
                 return false;
             }
-            if (!$this->assertNoPiiKeys($value)) {
+            if (!$this->assertNoPiiKeys($value, $forbiddenKeys)) {
                 return false;
             }
         }

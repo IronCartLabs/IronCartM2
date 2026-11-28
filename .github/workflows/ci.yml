@@ -604,6 +604,19 @@ jobs:
           print('scan.json OK:', json.dumps(data['summary']))
           PY
 
+      - name: "Assert cron:run schedules the module cron jobs (#243)"
+        # A cron group with no etc/cron_groups.xml declaration is never
+        # scheduled by Magento, so the continuous-monitoring job and the
+        # queue drain would silently never run. The script runs a plain
+        # `bin/magento cron:run` and asserts cron_schedule rows exist for
+        # both module jobs. ironcart_scan/cron/enabled stays 0, so no scan
+        # is uploaded and no outbound request is made.
+        working-directory: module
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+          MAGENTO_SRC_HOST: ${{ github.workspace }}/.magento
+        run: bash tests/sandbox/cron-schedule-integration.sh
+
       - name: Surface sandbox logs on failure
         if: failure()
         working-directory: module
