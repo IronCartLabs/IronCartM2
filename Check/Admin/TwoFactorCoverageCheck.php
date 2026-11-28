@@ -4,9 +4,32 @@
  * IronCart_Scan — IC-012: 2FA coverage.
  *
  * Reports the share of active admin users with 2FA configured. Magento 2.4+
- * requires the bundled `Magento_TwoFactorAuth` module to be enabled, but
- * per-user enrolment is enforced at first login — so a store can pass the
- * module-presence check while having half its admins unenrolled.
+ * ships the `Magento_TwoFactorAuth` module enabled, but per-user enrolment
+ * is enforced at first login — so a store can have the module on while half
+ * its admins have never configured a provider.
+ *
+ * Where enrolment lives. `admin_user` has no 2FA column in Magento 2.4.4
+ * through 2.4.7. `Magento_TwoFactorAuth` keeps per-user state in
+ * `tfa_user_config`, and the "provider activated" flag sits inside the
+ * `encoded_config` column, which is encrypted and also holds the user's TOTP
+ * secret. This check therefore does not read the table. It asks the module's
+ * own service contract, `Magento\TwoFactorAuth\Api\TfaInterface`:
+ *
+ *   - `getForcedProviders()` — the providers the store requires
+ *     (`twofactorauth/general/force_providers`);
+ *   - `getProvidersToActivate($userId)` — the required providers this user
+ *     has not activated yet.
+ *
+ * A user is enrolled when the store requires at least one provider and the
+ * user has none left to activate. That is the same test Magento applies
+ * before letting an admin past the 2FA gate. No secret passes through this
+ * class.
+ *
+ * `Magento_TwoFactorAuth` is optional (it can be disabled, and has to be for
+ * Adobe IMS admin login), so the service is resolved by name through the
+ * injected object manager, and only when the module is enabled. When it is
+ * not, or the service cannot be used, the check reports "not checked" at
+ * `info` instead of guessing.
  *
  * Severity ladder:
  *   - `critical` when coverage is below 100%, **and** at least one of the
@@ -14,8 +37,8 @@
  *   - `high` when only unprivileged (no-role) accounts lack 2FA.
  *   - no finding emitted when coverage is 100% (the all-clear case).
  *
- * Reads via the user collection — no raw SQL. Username inclusion is gated on
- * `--include-usernames` per the IronCartM2 PII policy.
+ * Username inclusion is gated on `--include-usernames` per the IronCartM2
+ * PII policy.
  *
  * @copyright Copyright (c) Ironcart (https://ironcart.dev)
  * @license   MIT
@@ -28,7 +51,10 @@ namespace IronCart\Scan\Check\Admin;
 use IronCart\Scan\Check\CheckInterface;
 use IronCart\Scan\Check\ScanSession;
 use IronCart\Scan\Report\Severity;
+use Magento\Framework\Module\ModuleListInterface;
+use Magento\Framework\ObjectManagerInterface;
 use Magento\User\Model\ResourceModel\User\CollectionFactory;
+use Throwable;
 
 /**
  * IC-012: 2FA coverage for active admin users.
@@ -37,14 +63,65 @@ class TwoFactorCoverageCheck implements CheckInterface
 {
     public const ID = 'IC-012';
 
+    public const TFA_MODULE = 'Magento_TwoFactorAuth';
+
+    /**
+     * FQCN of the TwoFactorAuth service contract. Kept as a string so DI
+     * compilation never has to resolve a class from an optional module.
+     */
+    public const TFA_SERVICE = 'Magento\\TwoFactorAuth\\Api\\TfaInterface';
+
+    private const REMEDIATION_URL = 'https://ironcart.dev/docs/checks/IC-012';
+
     public function __construct(
         private readonly CollectionFactory $userCollectionFactory,
         private readonly ScanSession $session,
+        private readonly ModuleListInterface $moduleList,
+        private readonly ObjectManagerInterface $objectManager,
     ) {
     }
 
     public function run(): array
     {
+        if (!$this->moduleList->has(self::TFA_MODULE)) {
+            return [$this->notChecked(
+                '2FA coverage not checked (Magento_TwoFactorAuth is not enabled)',
+                'tfa_module_disabled'
+            )];
+        }
+
+        try {
+            $tfa = $this->objectManager->get(self::TFA_SERVICE);
+            if (
+                !is_object($tfa)
+                || !method_exists($tfa, 'getForcedProviders')
+                || !method_exists($tfa, 'getProvidersToActivate')
+            ) {
+                return [$this->notChecked(
+                    '2FA coverage not checked (Magento_TwoFactorAuth service is not usable)',
+                    'tfa_service_unavailable'
+                )];
+            }
+
+            return $this->evaluate($tfa);
+        } catch (Throwable $e) {
+            return [$this->notChecked(
+                '2FA coverage not checked (Magento_TwoFactorAuth lookup failed)',
+                'tfa_lookup_failed',
+                ['error' => get_class($e)]
+            )];
+        }
+    }
+
+    /**
+     * @param object $tfa Instance of the TwoFactorAuth service contract.
+     * @return list<array<string, mixed>>
+     */
+    private function evaluate(object $tfa): array
+    {
+        $forcedProviders = $tfa->getForcedProviders();
+        $forcedProviderCount = is_countable($forcedProviders) ? count($forcedProviders) : 0;
+
         $collection = $this->userCollectionFactory->create();
         $collection->addFieldToFilter('is_active', 1);
 
@@ -62,14 +139,12 @@ class TwoFactorCoverageCheck implements CheckInterface
             $userId = (int) $user->getId();
             $username = (string) ($user->getData('username') ?? '');
 
-            if ($this->userIsEnrolled($user)) {
+            // With no required provider nobody can be enrolled, whatever is
+            // left over in tfa_user_config.
+            if ($forcedProviderCount > 0 && $tfa->getProvidersToActivate($userId) === []) {
                 $enrolled++;
                 continue;
             }
-
-            $bucket = $this->userIsPrivileged($user)
-                ? 'unenrolledPrivileged'
-                : 'unenrolledUnprivileged';
 
             $record = [
                 'user_id' => $userId,
@@ -77,7 +152,12 @@ class TwoFactorCoverageCheck implements CheckInterface
             if ($includeUsernames && $username !== '') {
                 $record['username'] = $username;
             }
-            ${$bucket}[] = $record;
+
+            if ($this->userIsPrivileged($user)) {
+                $unenrolledPrivileged[] = $record;
+            } else {
+                $unenrolledUnprivileged[] = $record;
+            }
         }
 
         if ($total === 0) {
@@ -104,36 +184,30 @@ class TwoFactorCoverageCheck implements CheckInterface
                 'total_active' => $total,
                 'enrolled' => $enrolled,
                 'unenrolled' => $unenrolled,
-                'coverage_pct' => $total > 0
-                    ? (int) round(($enrolled / $total) * 100)
-                    : 0,
+                'coverage_pct' => (int) round(($enrolled / $total) * 100),
+                'forced_provider_count' => $forcedProviderCount,
                 'unenrolled_privileged' => $unenrolledPrivileged,
                 'unenrolled_unprivileged' => $unenrolledUnprivileged,
             ],
-            'remediation_url' => 'https://ironcart.dev/docs/checks/IC-012',
+            'remediation_url' => self::REMEDIATION_URL,
         ]];
     }
 
     /**
-     * A user is considered 2FA-enrolled when the bundled TwoFactorAuth module
-     * has recorded at least one provider for them. The module stores this on
-     * the user row as `tfa_providers_codes` (Magento >=2.4.6) or in the legacy
-     * `twofactorauth_provider_data` column on older patch releases; we treat
-     * either as a positive signal.
+     * Build the `info` finding used when enrolment cannot be measured.
+     *
+     * @param array<string, mixed> $extra
+     * @return array<string, mixed>
      */
-    private function userIsEnrolled(\Magento\Framework\DataObject $user): bool
+    private function notChecked(string $title, string $status, array $extra = []): array
     {
-        $providers = $user->getData('tfa_providers_codes');
-        if (is_string($providers) && $providers !== '' && $providers !== '[]') {
-            return true;
-        }
-
-        $legacy = $user->getData('twofactorauth_provider_data');
-        if (is_string($legacy) && $legacy !== '') {
-            return true;
-        }
-
-        return false;
+        return [
+            'id' => self::ID,
+            'title' => $title,
+            'severity' => Severity::INFO,
+            'evidence' => ['status' => $status] + $extra,
+            'remediation_url' => self::REMEDIATION_URL,
+        ];
     }
 
     /**
