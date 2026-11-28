@@ -31,6 +31,13 @@
  *   - The output array has NO `admin_email`, NO `operator_email`, NO
  *     `admin_username` keys at any nesting depth. A unit test asserts this
  *     by recursively walking the serialised JSON.
+ *   - Plaintext admin usernames do not leave the store by default. The
+ *     admin checks put them in finding evidence under the `username` /
+ *     `usernames` keys when the operator passes `--include-usernames`;
+ *     {@see self::build()} removes those keys from the uploaded copy
+ *     unless the caller passes `$includeUsernames = true`, which the CLI
+ *     only does for the separate `--upload-usernames` flag (#243). The
+ *     local report is not affected.
  *   - `composer_packages.length > 1000` OR `findings.length > 500` →
  *     {@see PayloadTooLargeException}. The bounds mirror the server's
  *     413 cutoffs.
@@ -50,6 +57,7 @@ namespace IronCart\Scan\Check\Upload;
 
 use IronCart\Scan\Check\License\LicenseConfig;
 use IronCart\Scan\Check\PatchLevel\ComposerLockReader;
+use IronCart\Scan\Model\ModuleVersion;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\App\ProductMetadataInterface;
 use Magento\Store\Model\ScopeInterface;
@@ -79,6 +87,15 @@ class UploadPayloadBuilder
      */
     public const MAX_COMPOSER_PACKAGES = 1000;
 
+    /**
+     * Evidence keys that carry plaintext admin usernames (IC-011, IC-012,
+     * IC-013, IC-014 under `--include-usernames`). Matched
+     * case-insensitively at any depth of a finding's evidence.
+     *
+     * @var list<string>
+     */
+    public const USERNAME_EVIDENCE_KEYS = ['username', 'usernames'];
+
     private const CONFIG_BASE_URL = 'web/secure/base_url';
     private const CONFIG_FALLBACK_BASE_URL = 'web/unsecure/base_url';
 
@@ -86,7 +103,7 @@ class UploadPayloadBuilder
         private readonly ProductMetadataInterface $productMetadata,
         private readonly ComposerLockReader $composerLockReader,
         private readonly ScopeConfigInterface $scopeConfig,
-        private readonly string $moduleVersion,
+        private readonly ModuleVersion $moduleVersion,
         private readonly ?LicenseConfig $licenseConfig = null
     ) {
     }
@@ -101,6 +118,8 @@ class UploadPayloadBuilder
      *     evidence:mixed,
      *     remediation_url:string
      * }> $findings Findings produced by {@see \IronCart\Scan\Check\CheckRegistry::runAll()}.
+     * @param bool $includeUsernames Upload plaintext admin usernames found in evidence.
+     *                               Default false: they are removed from the payload.
      *
      * @throws PayloadTooLargeException When the payload would exceed the server's 413 cutoff.
      *
@@ -124,7 +143,7 @@ class UploadPayloadBuilder
      *     license_blob?:string
      * }
      */
-    public function build(array $findings): array
+    public function build(array $findings, bool $includeUsernames = false): array
     {
         if (count($findings) > self::MAX_FINDINGS) {
             throw new PayloadTooLargeException(sprintf(
@@ -143,25 +162,26 @@ class UploadPayloadBuilder
             ));
         }
 
+        $moduleVersion = $this->moduleVersion->get();
+
         $payload = [
             'schema_version' => self::SCHEMA_VERSION,
-            'source' => 'ironcart-magento-scan/' . $this->moduleVersion,
+            'source' => 'ironcart-magento-scan/' . $moduleVersion,
             'store' => [
                 'base_url' => $this->normaliseBaseUrl($this->resolveBaseUrl()),
                 'magento_version' => (string) $this->productMetadata->getVersion(),
                 'magento_edition' => strtolower((string) $this->productMetadata->getEdition()),
-                'module_version' => $this->moduleVersion,
+                'module_version' => $moduleVersion,
                 'composer_packages' => $packages,
             ],
-            'findings' => $this->reshapeFindings($findings),
+            'findings' => $this->reshapeFindings($findings, $includeUsernames),
         ];
 
         // #103 — only forward a license blob when the merchant has one
         // configured AND it verifies cleanly against the compiled-in
-        // public key. The module never makes a license-state decision
-        // on its own (all 43 checks always run regardless of license);
-        // we just hand the blob to the hosted backend so it can flag
-        // the resulting `scan_run.tier='pro'`.
+        // public key. The upload path makes no license-state decision
+        // of its own; it hands the blob to the hosted backend so it can
+        // flag the resulting `scan_run.tier='pro'`.
         if ($this->licenseConfig !== null) {
             $blob = $this->licenseConfig->verifiedBlob();
             if (is_string($blob) && $blob !== '') {
@@ -209,6 +229,7 @@ class UploadPayloadBuilder
      *     evidence:mixed,
      *     remediation_url:string
      * }> $findings
+     * @param bool $includeUsernames Keep plaintext admin usernames in evidence.
      *
      * @return list<array{
      *     check_id:string,
@@ -218,18 +239,42 @@ class UploadPayloadBuilder
      *     remediation_url:string
      * }>
      */
-    private function reshapeFindings(array $findings): array
+    private function reshapeFindings(array $findings, bool $includeUsernames): array
     {
         $out = [];
         foreach ($findings as $finding) {
+            $evidence = $finding['evidence'] ?? null;
             $out[] = [
                 'check_id' => (string) ($finding['id'] ?? ''),
                 'severity' => (string) ($finding['severity'] ?? ''),
                 'title' => (string) ($finding['title'] ?? ''),
-                'evidence' => $finding['evidence'] ?? null,
+                'evidence' => $includeUsernames ? $evidence : $this->withoutUsernames($evidence),
                 'remediation_url' => (string) ($finding['remediation_url'] ?? ''),
             ];
         }
+        return $out;
+    }
+
+    /**
+     * Return a copy of an evidence tree with every
+     * {@see self::USERNAME_EVIDENCE_KEYS} entry removed, at any depth.
+     * Counts, admin user IDs and the truncated username hashes IC-014
+     * emits are left as they are.
+     */
+    private function withoutUsernames(mixed $node): mixed
+    {
+        if (!is_array($node)) {
+            return $node;
+        }
+
+        $out = [];
+        foreach ($node as $key => $value) {
+            if (is_string($key) && in_array(strtolower($key), self::USERNAME_EVIDENCE_KEYS, true)) {
+                continue;
+            }
+            $out[$key] = $this->withoutUsernames($value);
+        }
+
         return $out;
     }
 

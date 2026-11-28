@@ -18,6 +18,7 @@ declare(strict_types=1);
 
 namespace IronCart\Scan\Test\Unit\Console;
 
+use IronCart\Scan\Check\CheckInterface;
 use IronCart\Scan\Check\CheckRegistry;
 use IronCart\Scan\Check\ScanSession;
 use IronCart\Scan\Check\Upload\UploadClient;
@@ -27,9 +28,11 @@ use IronCart\Scan\Check\Upload\UploadPayloadBuilder;
 use IronCart\Scan\Check\Upload\UploadRunner;
 use IronCart\Scan\Check\PatchLevel\ComposerLockReader;
 use IronCart\Scan\Console\Command\ScanCommand;
+use IronCart\Scan\Model\ModuleVersion;
 use IronCart\Scan\Model\ScanEngineRunner;
 use IronCart\Scan\Report\ReportBuilder;
 use IronCart\Scan\Report\ReportRenderer;
+use IronCart\Scan\Report\Severity;
 use IronCart\Scan\Test\Unit\Check\Upload\FakeUploadClient;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\App\ProductMetadataInterface;
@@ -118,14 +121,75 @@ class UploadFlagTest extends TestCase
         self::assertStringNotContainsString('{"error"', $display);
     }
 
+    public function testIncludeUsernamesAloneDoesNotUploadUsernames(): void
+    {
+        // #243 — the two older flags together used to send plaintext
+        // admin usernames to ironcart.dev as a side effect. The local
+        // report still carries them; the upload does not.
+        $client = new FakeUploadClient();
+        $tester = $this->makeTester($client, enabled: true, token: 'tok', withUsernameCheck: true);
+
+        $exit = $tester->execute(['--upload' => true, '--include-usernames' => true]);
+
+        self::assertSame(ScanCommand::EXIT_OK, $exit);
+        self::assertCount(1, $client->invocations);
+        $payload = $client->invocations[0]['payload'];
+        self::assertSame(['stale_count' => 1], $payload['findings'][0]['evidence']);
+        self::assertStringNotContainsString('alice.admin', json_encode($payload, JSON_THROW_ON_ERROR));
+
+        $display = $tester->getDisplay();
+        self::assertStringContainsString('alice.admin', $display, 'The local report keeps the usernames');
+        self::assertStringContainsString('left out of the upload', $display);
+    }
+
+    public function testUploadUsernamesOptInSendsUsernames(): void
+    {
+        $client = new FakeUploadClient();
+        $tester = $this->makeTester($client, enabled: true, token: 'tok', withUsernameCheck: true);
+
+        $exit = $tester->execute([
+            '--upload' => true,
+            '--include-usernames' => true,
+            '--upload-usernames' => true,
+        ]);
+
+        self::assertSame(ScanCommand::EXIT_OK, $exit);
+        $payload = $client->invocations[0]['payload'];
+        self::assertSame(
+            ['stale_count' => 1, 'usernames' => ['alice.admin']],
+            $payload['findings'][0]['evidence']
+        );
+        self::assertStringNotContainsString('left out of the upload', $tester->getDisplay());
+    }
+
+    public function testUploadUsernamesWithoutIncludeUsernamesSendsNone(): void
+    {
+        // `--upload-usernames` does not switch username collection on:
+        // without `--include-usernames` no check records them.
+        $client = new FakeUploadClient();
+        $tester = $this->makeTester($client, enabled: true, token: 'tok', withUsernameCheck: true);
+
+        $exit = $tester->execute(['--upload' => true, '--upload-usernames' => true]);
+
+        self::assertSame(ScanCommand::EXIT_OK, $exit);
+        $payload = $client->invocations[0]['payload'];
+        self::assertSame(['stale_count' => 1], $payload['findings'][0]['evidence']);
+        self::assertStringNotContainsString('alice.admin', $tester->getDisplay());
+    }
+
     /**
      * Build a CommandTester around the ScanCommand with fakes wired
      * for ScanSession + ProductMetadata + ScopeConfig + Encryptor.
+     *
+     * With `$withUsernameCheck` the registry holds one check that behaves
+     * like the admin pack: it adds `usernames` to its evidence only when
+     * the session's include-usernames flag is set.
      */
     private function makeTester(
         FakeUploadClient $client,
         bool $enabled,
-        string $token
+        string $token,
+        bool $withUsernameCheck = false
     ): CommandTester {
         $productMetadata = $this->createMock(ProductMetadataInterface::class);
         $productMetadata->method('getVersion')->willReturn('2.4.7-p3');
@@ -136,8 +200,28 @@ class UploadFlagTest extends TestCase
 
         // Empty registry — the CLI doesn't care about findings for these
         // tests, only that the --upload flag drives the runner.
-        $registry = new CheckRegistry([]);
         $session = new ScanSession();
+        $usernameCheck = new class implements CheckInterface {
+            public ?ScanSession $session = null;
+
+            public function run(): array
+            {
+                $evidence = ['stale_count' => 1];
+                if ($this->session !== null && $this->session->includeUsernames()) {
+                    $evidence['usernames'] = ['alice.admin'];
+                }
+
+                return [[
+                    'id' => 'IC-011',
+                    'title' => '1 active admin user(s) have not logged in for over 90 days',
+                    'severity' => Severity::MEDIUM,
+                    'evidence' => $evidence,
+                    'remediation_url' => 'https://ironcart.dev/docs/checks/IC-011',
+                ]];
+            }
+        };
+        $usernameCheck->session = $session;
+        $registry = new CheckRegistry($withUsernameCheck ? ['IC-011' => $usernameCheck] : []);
 
         $scope = $this->createMock(ScopeConfigInterface::class);
         $scope->method('isSetFlag')->willReturnMap([
@@ -174,10 +258,10 @@ class UploadFlagTest extends TestCase
             $productMetadata,
             new ComposerLockReader($lockPath),
             $scope,
-            'test-cli-module-version'
+            $this->createConfiguredMock(ModuleVersion::class, ['get' => 'test-cli-module-version'])
         );
 
-        $runner = new UploadRunner($config, $payloadBuilder, $client, 'test-cli-module-version');
+        $runner = new UploadRunner($config, $payloadBuilder, $client, $this->createConfiguredMock(ModuleVersion::class, ['get' => 'test-cli-module-version']));
 
         $command = new ScanCommand(
             new ScanEngineRunner($registry, $reportBuilder, $productMetadata),

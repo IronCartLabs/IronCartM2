@@ -72,6 +72,46 @@ Notes on the shape:
   `cloud`.
 - Findings preserve the v0 evidence shape but with the canonical key
   `check_id` (the in-module representation uses `id`).
+- `source`, `store.module_version` and the `User-Agent` header carry the
+  installed module version, read from `etc/module.xml`. Releases v1.2.0
+  to v1.6.3 sent `1.2.0` here regardless of the installed version
+  ([#243](https://github.com/IronCartLabs/IronCartM2/issues/243)).
+- `license_blob` is added at the top level only when a Pro license is
+  configured and verifies.
+- `evidence` is whatever the check recorded, minus plaintext admin
+  usernames (next section). It can include file paths, config values,
+  admin user IDs (IC-012) and, from IC-014, truncated SHA-256 hashes of
+  admin usernames and `/24` / `/48` prefixes of admin login IPs.
+
+The request also carries your upload token in the `Authorization`
+header.
+
+## Admin usernames
+
+Plaintext admin usernames do **not** leave the store unless you ask for
+exactly that.
+
+| Flags | Local report | Upload payload |
+|---|---|---|
+| `--upload` | no usernames | no usernames |
+| `--include-usernames --upload` | usernames in IC-011 / IC-012 / IC-013 / IC-014 evidence | **no usernames** (removed before sending) |
+| `--include-usernames --upload --upload-usernames` | usernames | usernames |
+| `--upload --upload-usernames` | no usernames | no usernames (nothing was collected) |
+| Scheduled scan (cron) | n/a | never |
+
+`--include-usernames` decides whether plaintext usernames are recorded
+in finding evidence. `--upload-usernames` decides whether they may be
+sent. The payload
+builder removes every `username` / `usernames` key from finding
+evidence unless `--upload-usernames` was passed, and the upload runner
+refuses to send a payload that still contains one. When usernames were
+collected but not sent, the command prints `Admin usernames were left
+out of the upload.`
+
+Before this change, `--include-usernames --upload` sent the usernames:
+the module's reject-list named `admin_username`, but the checks write
+`username` and `usernames`
+([#243](https://github.com/IronCartLabs/IronCartM2/issues/243)).
 
 ## What is NEVER sent
 
@@ -257,7 +297,10 @@ upgrade nag.
 
 Set `ironcart_scan/upload/enabled` to `No` in admin. The next
 `--upload` invocation prints `Upload disabled (admin → ...). Skipping.`
-and exits 0 without opening any socket.
+and exits 0 without opening any socket. If the continuous-monitoring
+cron is still enabled, each run logs a warning to
+`var/log/ironcart_scan.log` that the scan ran and the upload was
+skipped.
 
 To remove the token entirely:
 

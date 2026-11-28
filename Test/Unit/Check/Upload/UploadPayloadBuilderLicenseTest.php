@@ -20,6 +20,7 @@ use IronCart\Scan\Check\License\LicenseConfig;
 use IronCart\Scan\Check\License\LicenseVerifier;
 use IronCart\Scan\Check\PatchLevel\ComposerLockReader;
 use IronCart\Scan\Check\Upload\UploadPayloadBuilder;
+use IronCart\Scan\Model\ModuleVersion;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\App\ProductMetadataInterface;
 use Magento\Framework\Encryption\EncryptorInterface;
@@ -183,7 +184,7 @@ class UploadPayloadBuilderLicenseTest extends TestCase
             $productMetadata,
             $lockReader,
             $scope,
-            'test-module-version',
+            $this->createConfiguredMock(ModuleVersion::class, ['get' => 'test-module-version']),
             $licenseConfig
         );
     }
