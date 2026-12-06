@@ -18,6 +18,7 @@ declare(strict_types=1);
 
 namespace IronCart\Scan\Test\Unit\Console;
 
+use IronCart\Scan\Check\CheckInterface;
 use IronCart\Scan\Check\CheckRegistry;
 use IronCart\Scan\Check\ScanSession;
 use IronCart\Scan\Check\Upload\UploadClient;
@@ -27,9 +28,11 @@ use IronCart\Scan\Check\Upload\UploadPayloadBuilder;
 use IronCart\Scan\Check\Upload\UploadRunner;
 use IronCart\Scan\Check\PatchLevel\ComposerLockReader;
 use IronCart\Scan\Console\Command\ScanCommand;
+use IronCart\Scan\Model\ModuleVersion;
 use IronCart\Scan\Model\ScanEngineRunner;
 use IronCart\Scan\Report\ReportBuilder;
 use IronCart\Scan\Report\ReportRenderer;
+use IronCart\Scan\Report\Severity;
 use IronCart\Scan\Test\Unit\Check\Upload\FakeUploadClient;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\App\ProductMetadataInterface;
@@ -118,14 +121,107 @@ class UploadFlagTest extends TestCase
         self::assertStringNotContainsString('{"error"', $display);
     }
 
+    public function testIncludeUsernamesAloneDoesNotUploadUsernames(): void
+    {
+        // #243 — the two flags together used to send plaintext admin
+        // usernames to ironcart.dev as a side effect. The local report
+        // still carries them; the upload never does.
+        $client = new FakeUploadClient();
+        $tester = $this->makeTester($client, enabled: true, token: 'tok', withUsernameCheck: true);
+
+        $exit = $tester->execute(['--upload' => true, '--include-usernames' => true]);
+
+        self::assertSame(ScanCommand::EXIT_OK, $exit);
+        self::assertCount(1, $client->invocations);
+        $payload = $client->invocations[0]['payload'];
+        self::assertSame(['stale_count' => 1], $payload['findings'][0]['evidence']);
+        self::assertStringNotContainsString('alice.admin', json_encode($payload, JSON_THROW_ON_ERROR));
+
+        $display = $tester->getDisplay();
+        self::assertStringContainsString('alice.admin', $display, 'The local report keeps the usernames');
+        self::assertStringContainsString('left out of the upload', $display);
+    }
+
+    public function testThereIsNoOptionThatUploadsUsernames(): void
+    {
+        // Owner decision 2026-12-06: the module never uploads admin
+        // usernames and offers no opt-in. Every option of the command is
+        // tried together with `--include-usernames --upload`; none of
+        // them may put a username in the payload.
+        $inputs = $this->optionInputs();
+        self::assertNotEmpty($inputs);
+        self::assertArrayNotHasKey('--upload-usernames', $inputs);
+
+        foreach ($inputs as $name => $value) {
+            $client = new FakeUploadClient();
+            $tester = $this->makeTester($client, enabled: true, token: 'tok', withUsernameCheck: true);
+
+            $tester->execute(['--upload' => true, '--include-usernames' => true, $name => $value]);
+
+            self::assertCount(1, $client->invocations, sprintf('Expected one upload with option %s', $name));
+            self::assertStringNotContainsString(
+                'alice.admin',
+                json_encode($client->invocations[0]['payload'], JSON_THROW_ON_ERROR),
+                sprintf('Option %s let an admin username into the upload payload', $name)
+            );
+        }
+    }
+
+    public function testUploadUsernamesOptionDoesNotExist(): void
+    {
+        $tester = $this->makeTester(new FakeUploadClient(), enabled: true, token: 'tok');
+
+        $this->expectException(\Symfony\Component\Console\Exception\InvalidOptionException::class);
+        $tester->execute(['--upload' => true, '--upload-usernames' => true]);
+    }
+
+    /**
+     * One input per option the command defines, read from the command
+     * itself so a new option is covered without editing this test.
+     *
+     * @return array<string,mixed>
+     */
+    private function optionInputs(): array
+    {
+        $command = new ScanCommand(
+            new ScanEngineRunner(
+                new CheckRegistry([]),
+                new ReportBuilder(),
+                $this->createMock(ProductMetadataInterface::class)
+            ),
+            new ReportRenderer(),
+            new ScanSession(),
+            $this->createMock(UploadRunner::class)
+        );
+
+        $inputs = [];
+        foreach ($command->getDefinition()->getOptions() as $option) {
+            if (in_array($option->getName(), ['upload', 'include-usernames', 'output'], true)) {
+                continue;
+            }
+            $value = $option->acceptValue() ? 'x' : true;
+            if ($option->getName() === 'format') {
+                $value = 'json';
+            }
+            $inputs['--' . $option->getName()] = $value;
+        }
+
+        return $inputs;
+    }
+
     /**
      * Build a CommandTester around the ScanCommand with fakes wired
      * for ScanSession + ProductMetadata + ScopeConfig + Encryptor.
+     *
+     * With `$withUsernameCheck` the registry holds one check that behaves
+     * like the admin pack: it adds `usernames` to its evidence only when
+     * the session's include-usernames flag is set.
      */
     private function makeTester(
         FakeUploadClient $client,
         bool $enabled,
-        string $token
+        string $token,
+        bool $withUsernameCheck = false
     ): CommandTester {
         $productMetadata = $this->createMock(ProductMetadataInterface::class);
         $productMetadata->method('getVersion')->willReturn('2.4.7-p3');
@@ -136,8 +232,28 @@ class UploadFlagTest extends TestCase
 
         // Empty registry — the CLI doesn't care about findings for these
         // tests, only that the --upload flag drives the runner.
-        $registry = new CheckRegistry([]);
         $session = new ScanSession();
+        $usernameCheck = new class implements CheckInterface {
+            public ?ScanSession $session = null;
+
+            public function run(): array
+            {
+                $evidence = ['stale_count' => 1];
+                if ($this->session !== null && $this->session->includeUsernames()) {
+                    $evidence['usernames'] = ['alice.admin'];
+                }
+
+                return [[
+                    'id' => 'IC-011',
+                    'title' => '1 active admin user(s) have not logged in for over 90 days',
+                    'severity' => Severity::MEDIUM,
+                    'evidence' => $evidence,
+                    'remediation_url' => 'https://ironcart.dev/docs/checks/IC-011',
+                ]];
+            }
+        };
+        $usernameCheck->session = $session;
+        $registry = new CheckRegistry($withUsernameCheck ? ['IC-011' => $usernameCheck] : []);
 
         $scope = $this->createMock(ScopeConfigInterface::class);
         $scope->method('isSetFlag')->willReturnMap([
@@ -174,10 +290,10 @@ class UploadFlagTest extends TestCase
             $productMetadata,
             new ComposerLockReader($lockPath),
             $scope,
-            'test-cli-module-version'
+            $this->createConfiguredMock(ModuleVersion::class, ['get' => 'test-cli-module-version'])
         );
 
-        $runner = new UploadRunner($config, $payloadBuilder, $client, 'test-cli-module-version');
+        $runner = new UploadRunner($config, $payloadBuilder, $client, $this->createConfiguredMock(ModuleVersion::class, ['get' => 'test-cli-module-version']));
 
         $command = new ScanCommand(
             new ScanEngineRunner($registry, $reportBuilder, $productMetadata),

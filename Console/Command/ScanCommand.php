@@ -115,13 +115,13 @@ class ScanCommand extends Command
                 // first `T_CONSTANT_ENCAPSED_STRING` token after `__(`, so a
                 // `'foo' . 'bar'` expression would extract just `'foo'` and
                 // silently lose the rest of the phrase.
-                (string) __('Include admin usernames in finding evidence. Off by default — usernames are PII under the IronCartM2 v0 policy and must be explicitly opted into per-run.')
+                (string) __('Include admin usernames in finding evidence in the local report. Off by default — usernames are PII and must be opted into per run. Usernames, and values derived from them such as hashes, are never uploaded: --upload always leaves them out.')
             )
             ->addOption(
                 self::OPTION_UPLOAD,
                 null,
                 InputOption::VALUE_NONE,
-                (string) __('After the scan completes, upload the report to ironcart.dev for hosted viewing. Requires Stores → Configuration → Ironcart → Scan Upload → Enable, plus a token. Off by default. See docs/UPLOAD.md.')
+                (string) __('After the scan completes, upload the findings to ironcart.dev for hosted viewing. Requires Stores → Configuration → Ironcart → Scan Upload → Enable, plus a token. Off by default. Sends the findings with their evidence, the composer package list, the Magento version and edition, the module version, the store base URL and, if one is configured, the Pro license blob. Admin usernames and values derived from them are never sent. See docs/UPLOAD.md.')
             )
             ->addOption(
                 self::OPTION_LICENSE,
@@ -196,7 +196,11 @@ class ScanCommand extends Command
             // of whether the upload succeeds — operators wanting "scan only"
             // simply omit the flag.
             if ((bool) $input->getOption(self::OPTION_UPLOAD)) {
-                return $this->handleUpload($findings, $output);
+                return $this->handleUpload(
+                    $findings,
+                    $output,
+                    (bool) $input->getOption(self::OPTION_INCLUDE_USERNAMES)
+                );
             }
 
             return self::EXIT_OK;
@@ -220,13 +224,23 @@ class ScanCommand extends Command
      * into a CLI exit code + stdout/stderr writes. The runner already
      * encapsulates the policy (opt-in gate, token check, payload size,
      * no-PII assertion); this method only does the I/O.
+     *
+     * Admin usernames are never uploaded (#243). `--include-usernames`
+     * only adds them to the local report; `$includeUsernames` is passed
+     * here so the operator can be told they stayed on the store.
      */
-    private function handleUpload(array $findings, OutputInterface $output): int
+    private function handleUpload(array $findings, OutputInterface $output, bool $includeUsernames): int
     {
         $outcome = $this->uploadRunner->run($findings);
 
         if ($outcome->stdout !== '') {
             $output->writeln($outcome->stdout);
+        }
+        $uploaded = $outcome->exitCode === UploadRunnerOutcome::EXIT_OK && !$outcome->skipped;
+        if ($uploaded && $includeUsernames) {
+            // Tell an operator who combined the two flags that the
+            // usernames stayed on the store.
+            $output->writeln((string) __('Admin usernames were left out of the upload. They are in the local report only.'));
         }
         if ($outcome->stderr !== '') {
             // Symfony Console's `getErrorOutput()` is the right channel for

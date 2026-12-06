@@ -27,14 +27,18 @@ declare(strict_types=1);
 
 namespace IronCart\Scan\Test\Unit\Cron;
 
+use IronCart\Scan\Check\CheckInterface;
+use IronCart\Scan\Check\CheckRegistry;
 use IronCart\Scan\Check\Upload\UploadClientResult;
 use IronCart\Scan\Check\Upload\UploadConfig;
 use IronCart\Scan\Check\Upload\UploadPayloadBuilder;
 use IronCart\Scan\Check\Upload\UploadRunner;
 use IronCart\Scan\Check\PatchLevel\ComposerLockReader;
 use IronCart\Scan\Cron\UploadScan;
+use IronCart\Scan\Model\ModuleVersion;
 use IronCart\Scan\Model\ScanEngineRunner;
 use IronCart\Scan\Report\ReportBuilder;
+use IronCart\Scan\Report\Severity;
 use IronCart\Scan\Test\Unit\Check\Upload\FakeUploadClient;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\App\ProductMetadataInterface;
@@ -115,10 +119,11 @@ class UploadScanTest extends TestCase
     {
         // ironcart_scan/cron/enabled = 1, but ironcart_scan/upload/enabled = 0.
         // The cron runs the registry (gate already passed), then the upload
-        // runner's own gate fires → outcome.exitCode = EXIT_OK with the
-        // "Upload disabled" stdout. The cron logs success (not an error)
-        // because no upload was attempted but nothing is broken either —
-        // matches the standalone CLI behaviour for the same config combo.
+        // runner's own gate fires → outcome.exitCode = EXIT_OK, marked
+        // `skipped`. The cron does not throw (nothing is broken), but it
+        // must say what happened: the scan ran and nothing was uploaded.
+        // Before #243 this logged "cron upload succeeded (no view_url
+        // returned)".
         $client = new FakeUploadClient();
         $logger = new RecordingLogger();
         $registry = $this->makeRecordingRegistry();
@@ -135,6 +140,56 @@ class UploadScanTest extends TestCase
 
         self::assertSame(1, $registry->runs);
         self::assertSame([], $client->invocations, 'Upload-disabled gate must short-circuit before the socket');
+
+        self::assertFalse(
+            $this->anyMessageMatches($logger, 'succeeded'),
+            'No upload happened, so no log line may claim one succeeded'
+        );
+        $skipLines = array_values(array_filter(
+            $logger->lines,
+            static fn(array $line): bool => str_contains($line['message'], 'upload was skipped')
+        ));
+        self::assertCount(1, $skipLines, 'Expected exactly one "upload was skipped" line');
+        self::assertSame('warning', $skipLines[0]['level']);
+        self::assertStringContainsString('Scan Upload is disabled', $skipLines[0]['message']);
+        self::assertStringContainsString('Nothing was sent', $skipLines[0]['message']);
+    }
+
+    public function testCronNeverUploadsPlaintextAdminUsernames(): void
+    {
+        // #243 — admin usernames are never uploaded. Even if a finding
+        // reaches the cron with plaintext usernames in evidence, they
+        // must not be in the POSTed payload.
+        $client = new FakeUploadClient();
+        $registry = new CheckRegistry([
+            'IC-011' => new class implements CheckInterface {
+                public function run(): array
+                {
+                    return [[
+                        'id' => 'IC-011',
+                        'title' => '1 active admin user(s) have not logged in for over 90 days',
+                        'severity' => Severity::MEDIUM,
+                        'evidence' => ['stale_count' => 1, 'usernames' => ['alice.admin']],
+                        'remediation_url' => 'https://ironcart.dev/docs/checks/IC-011',
+                    ]];
+                }
+            },
+        ]);
+        $cron = $this->makeCron(
+            cronEnabled: true,
+            uploadEnabled: true,
+            token: 'tok',
+            client: $client,
+            logger: new RecordingLogger(),
+            registry: $registry
+        );
+
+        $cron->execute();
+
+        self::assertCount(1, $client->invocations);
+        $payload = $client->invocations[0]['payload'];
+        self::assertSame(['stale_count' => 1], $payload['findings'][0]['evidence']);
+        self::assertStringNotContainsString('alice.admin', json_encode($payload, JSON_THROW_ON_ERROR));
     }
 
     public function test402ResponseLogsUpgradeMessageAndThrows(): void
@@ -246,7 +301,7 @@ class UploadScanTest extends TestCase
         string $token,
         FakeUploadClient $client,
         LoggerInterface $logger,
-        ?RecordingCheckRegistry $registry = null,
+        ?CheckRegistry $registry = null,
         string $baseUrl = 'https://shop.example.com/'
     ): UploadScan {
         $scope = $this->createMock(ScopeConfigInterface::class);
@@ -292,14 +347,14 @@ class UploadScanTest extends TestCase
             $productMetadata,
             $lockReader,
             $scope,
-            'test-cron-module-version'
+            $this->createConfiguredMock(ModuleVersion::class, ['get' => 'test-cron-module-version'])
         );
 
         $runner = new UploadRunner(
             $config,
             $payloadBuilder,
             $client,
-            'test-cron-module-version'
+            $this->createConfiguredMock(ModuleVersion::class, ['get' => 'test-cron-module-version'])
         );
 
         $registry ??= $this->makeRecordingRegistry();

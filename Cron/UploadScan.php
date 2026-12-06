@@ -25,6 +25,12 @@
  *     failure line to `var/log/ironcart_scan.log` and let the cron
  *     framework persist the exit-code via the underlying `cron_schedule`
  *     row's status column.
+ *   - When the cron is enabled but Scan Upload is disabled — the scan
+ *     still runs, nothing is sent, and a warning line says the upload
+ *     was skipped (not "succeeded").
+ *   - The cron never uploads admin usernames. It does not set the
+ *     include-usernames session flag, and the upload path removes
+ *     usernames from every payload in any case (#243).
  *   - 402 (free-tier exhausted) is logged with the `upgrade_url` returned
  *     by the server and surfaces as a throwable so Magento's standard
  *     cron-failure surface picks it up. This is the only failure shape
@@ -150,6 +156,21 @@ class UploadScan
     {
         switch ($outcome->exitCode) {
             case UploadRunnerOutcome::EXIT_OK:
+                if ($outcome->skipped) {
+                    // #243 — the cron is on but Scan Upload is off, so
+                    // the scan ran and nothing was sent. Say so; this
+                    // used to log "cron upload succeeded". The run is
+                    // not an error (the cron_schedule row stays
+                    // `success`), and no upgrade notice is pushed
+                    // because no upload happened.
+                    $this->logger->warning(
+                        'IronCart_Scan: cron scan ran but the upload was skipped — Scan Upload is disabled '
+                        . '(ironcart_scan/upload/enabled or IRONCART_SCAN_UPLOAD_ENABLED). Nothing was sent '
+                        . 'to ironcart.dev and the result was not stored. Enable Scan Upload, or turn '
+                        . 'Continuous Monitoring off.'
+                    );
+                    return;
+                }
                 if ($outcome->viewUrl !== null && $outcome->viewUrl !== '') {
                     $this->logger->info(
                         'IronCart_Scan: cron upload succeeded',

@@ -28,9 +28,15 @@
  *
  * Hard invariants enforced here:
  *
- *   - The output array has NO `admin_email`, NO `operator_email`, NO
- *     `admin_username` keys at any nesting depth. A unit test asserts this
- *     by recursively walking the serialised JSON.
+ *   - No admin username, and no value derived from one, leaves the
+ *     store (#243). {@see self::build()} passes every finding's evidence
+ *     through {@see UploadPiiGuard}, which owns the rule: username keys
+ *     are removed from every finding, hashes included, and the admin
+ *     audit (IC-014) is reduced to counts and flags. There is no opt-in
+ *     and no exception list. The local report is not affected.
+ *   - The output array has no email keys either; {@see UploadRunner}
+ *     checks the finished payload with the same guard and refuses to
+ *     send one that carries a forbidden key.
  *   - `composer_packages.length > 1000` OR `findings.length > 500` →
  *     {@see PayloadTooLargeException}. The bounds mirror the server's
  *     413 cutoffs.
@@ -50,6 +56,7 @@ namespace IronCart\Scan\Check\Upload;
 
 use IronCart\Scan\Check\License\LicenseConfig;
 use IronCart\Scan\Check\PatchLevel\ComposerLockReader;
+use IronCart\Scan\Model\ModuleVersion;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\App\ProductMetadataInterface;
 use Magento\Store\Model\ScopeInterface;
@@ -86,7 +93,7 @@ class UploadPayloadBuilder
         private readonly ProductMetadataInterface $productMetadata,
         private readonly ComposerLockReader $composerLockReader,
         private readonly ScopeConfigInterface $scopeConfig,
-        private readonly string $moduleVersion,
+        private readonly ModuleVersion $moduleVersion,
         private readonly ?LicenseConfig $licenseConfig = null
     ) {
     }
@@ -143,14 +150,16 @@ class UploadPayloadBuilder
             ));
         }
 
+        $moduleVersion = $this->moduleVersion->get();
+
         $payload = [
             'schema_version' => self::SCHEMA_VERSION,
-            'source' => 'ironcart-magento-scan/' . $this->moduleVersion,
+            'source' => 'ironcart-magento-scan/' . $moduleVersion,
             'store' => [
                 'base_url' => $this->normaliseBaseUrl($this->resolveBaseUrl()),
                 'magento_version' => (string) $this->productMetadata->getVersion(),
                 'magento_edition' => strtolower((string) $this->productMetadata->getEdition()),
-                'module_version' => $this->moduleVersion,
+                'module_version' => $moduleVersion,
                 'composer_packages' => $packages,
             ],
             'findings' => $this->reshapeFindings($findings),
@@ -158,10 +167,9 @@ class UploadPayloadBuilder
 
         // #103 — only forward a license blob when the merchant has one
         // configured AND it verifies cleanly against the compiled-in
-        // public key. The module never makes a license-state decision
-        // on its own (all 43 checks always run regardless of license);
-        // we just hand the blob to the hosted backend so it can flag
-        // the resulting `scan_run.tier='pro'`.
+        // public key. The upload path makes no license-state decision
+        // of its own; it hands the blob to the hosted backend so it can
+        // flag the resulting `scan_run.tier='pro'`.
         if ($this->licenseConfig !== null) {
             $blob = $this->licenseConfig->verifiedBlob();
             if (is_string($blob) && $blob !== '') {
@@ -226,7 +234,12 @@ class UploadPayloadBuilder
                 'check_id' => (string) ($finding['id'] ?? ''),
                 'severity' => (string) ($finding['severity'] ?? ''),
                 'title' => (string) ($finding['title'] ?? ''),
-                'evidence' => $finding['evidence'] ?? null,
+                // Nothing derived from an admin username is uploaded
+                // (#243). The guard decides per check what stays.
+                'evidence' => UploadPiiGuard::evidenceForUpload(
+                    (string) ($finding['id'] ?? ''),
+                    $finding['evidence'] ?? null
+                ),
                 'remediation_url' => (string) ($finding['remediation_url'] ?? ''),
             ];
         }

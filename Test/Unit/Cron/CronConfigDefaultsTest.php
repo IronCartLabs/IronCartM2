@@ -94,6 +94,52 @@ class CronConfigDefaultsTest extends TestCase
         self::assertSame('ironcart_scan/cron/schedule', (string) $configPath[0]);
     }
 
+    public function testEveryCrontabGroupIsDeclaredInCronGroupsXml(): void
+    {
+        // #243 — Magento creates no cron_schedule rows for a group that
+        // has no cron_groups.xml declaration: it reads
+        // system/cron/<group>/schedule_ahead_for, finds nothing, and
+        // schedules zero minutes ahead. The module shipped its jobs in
+        // an undeclared `ironcart_scan` group from v1.2.0 to v1.6.3, so
+        // they never ran. `default` is declared by Magento_Cron itself.
+        $crontab = simplexml_load_file(__DIR__ . '/../../../etc/crontab.xml');
+        self::assertInstanceOf(\SimpleXMLElement::class, $crontab);
+
+        $groupsPath = __DIR__ . '/../../../etc/cron_groups.xml';
+        self::assertFileExists($groupsPath, 'etc/cron_groups.xml must declare the module cron group');
+        $groups = simplexml_load_file($groupsPath);
+        self::assertInstanceOf(\SimpleXMLElement::class, $groups);
+
+        $used = [];
+        foreach ($crontab->xpath('/config/group') as $group) {
+            $used[] = (string) $group['id'];
+        }
+        self::assertContains(UploadScan::CRON_GROUP, $used);
+
+        foreach ($used as $groupId) {
+            if ($groupId === 'default') {
+                continue;
+            }
+            $declared = $groups->xpath(sprintf('/config/group[@id="%s"]', $groupId));
+            self::assertNotEmpty(
+                $declared,
+                sprintf('crontab.xml uses cron group "%s" but etc/cron_groups.xml does not declare it', $groupId)
+            );
+            $aheadFor = $groups->xpath(sprintf('/config/group[@id="%s"]/schedule_ahead_for', $groupId));
+            self::assertGreaterThan(
+                0,
+                (int) (string) ($aheadFor[0] ?? '0'),
+                sprintf('cron group "%s" needs a positive schedule_ahead_for or no schedule rows are generated', $groupId)
+            );
+            $lifetime = $groups->xpath(sprintf('/config/group[@id="%s"]/schedule_lifetime', $groupId));
+            self::assertGreaterThan(
+                0,
+                (int) (string) ($lifetime[0] ?? '0'),
+                sprintf('cron group "%s" needs a positive schedule_lifetime or due jobs are marked missed', $groupId)
+            );
+        }
+    }
+
     private function loadConfigXml(): \SimpleXMLElement
     {
         $path = __DIR__ . '/../../../etc/config.xml';

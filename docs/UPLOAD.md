@@ -72,11 +72,88 @@ Notes on the shape:
   `cloud`.
 - Findings preserve the v0 evidence shape but with the canonical key
   `check_id` (the in-module representation uses `id`).
+- `source`, `store.module_version` and the `User-Agent` header carry the
+  installed module version, read from `etc/module.xml`. Releases v1.2.0
+  to v1.6.3 sent `1.2.0` here regardless of the installed version
+  ([#243](https://github.com/IronCartLabs/IronCartM2/issues/243)).
+- `license_blob` is added at the top level only when a Pro license is
+  configured and verifies.
+- `evidence` is whatever the check recorded, minus admin usernames
+  and anything derived from them (next section). It can include file
+  paths, config values and admin user IDs (IC-012). For the admin audit
+  (IC-014) only counts and flags are sent.
+
+The request also carries your upload token in the `Authorization`
+header.
+
+## No usernames, and no value derived from them, are uploaded
+
+The module never sends an admin username to ironcart.dev, and never
+sends a value made from one, such as a hash. There is no option that
+turns this on and no exception list.
+
+| Flags | Local report | Upload payload |
+|---|---|---|
+| `--upload` | no usernames; IC-014 lists truncated username hashes and login IP prefixes | no usernames, no hashes, no IP prefixes |
+| `--include-usernames --upload` | usernames in IC-011 / IC-012 / IC-013 / IC-014 evidence, plus the above | the same: nothing username-derived |
+| Scheduled scan (cron) | n/a | the same: nothing username-derived |
+
+`--include-usernames` only decides whether usernames are recorded in
+the local report. One class, `Check/Upload/UploadPiiGuard.php`, owns
+the upload rules:
+
+1. In every finding, the payload builder removes any evidence key
+   whose name, ignoring case and punctuation, contains `username`, at
+   any depth. That covers `username` and `usernames` (what the admin
+   checks write), `username_hashes` (IC-014) and spellings such as
+   `admin_username`, `user_name` or `usernameSha256`.
+2. Findings of the admin audit (IC-014 and its sub-findings) keep only
+   their numbers and booleans. Strings and lists are dropped whatever
+   they are called, so a derived value cannot get through under a
+   neutral key name.
+3. The upload runner then checks the finished payload against both
+   rules and refuses to send it if anything is left.
+
+### What the admin audit (IC-014) uploads
+
+| Sub-finding | Uploaded | Left on the store |
+|---|---|---|
+| `IC-014.new-admin` | `count` (admins created in the window), `lookback_seconds` | `username_hashes`, `usernames` |
+| `IC-014.role-change` | `count` (existing admin rows modified), `lookback_seconds` | `username_hashes`, `usernames`, the `detection_method` text |
+| `IC-014.password-reset` | `count`, `lookback_seconds` | `username_hashes`, `usernames` |
+| `IC-014.login-ips` | `count` (distinct login IP prefixes), `lookback_seconds` | the `ip_prefixes` list, the `note` text |
+| `IC-014.off-hours` | `count`, `lookback_seconds`, `business_hours_start`, `business_hours_end` | `username_hashes`, `usernames` |
+
+Each finding's ID, severity, title (which states the count) and
+remediation URL are uploaded as for every other check. What the hosted
+side can no longer do with an IC-014 upload: tell whether the same
+admin account, or the same login address, appears in two scans. The
+module has no "new address" flag of its own, because it keeps no
+history between scans.
+
+IC-012 still uploads the numeric admin user IDs of accounts without
+2FA. They are database keys, not derived from usernames.
+
+When usernames were collected but not sent, the command prints `Admin
+usernames were left out of the upload. They are in the local report
+only.`
+
+Releases v1.2.0 to v1.6.3 did send usernames when
+`--include-usernames` and `--upload` were combined: the reject-list
+named `admin_username`, but the checks write `username` and
+`usernames`, so it never matched. From v1.4.0 they also sent IC-014's
+truncated, unsalted SHA-256 username hashes and login IP prefixes with
+every upload
+([#243](https://github.com/IronCartLabs/IronCartM2/issues/243)).
 
 ## What is NEVER sent
 
-- **Admin email.** The module rejects any payload whose tree contains
-  a key matching `admin_email`, `operator_email`, `admin_username`, or
+- **Admin usernames, or anything derived from them.** See the section
+  above.
+- **Admin login IP addresses or prefixes.** IC-014 uploads how many
+  distinct prefixes it saw, not the prefixes.
+- **Admin email.** The module refuses to send any payload whose tree
+  contains a key matching `admin_email`, `operator_email` or
   `admin_user_email`. The IronCartWeb ingest endpoint also rejects
   these keys with a 422 — defense in depth.
 - **Customer or order PII.** No customer table, no order table, no
@@ -257,7 +334,10 @@ upgrade nag.
 
 Set `ironcart_scan/upload/enabled` to `No` in admin. The next
 `--upload` invocation prints `Upload disabled (admin → ...). Skipping.`
-and exits 0 without opening any socket.
+and exits 0 without opening any socket. If the continuous-monitoring
+cron is still enabled, each run logs a warning to
+`var/log/ironcart_scan.log` that the scan ran and the upload was
+skipped.
 
 To remove the token entirely:
 

@@ -220,8 +220,9 @@
                 <label>Pro License</label>
                 <comment><![CDATA[
                     Optional: paste an Ironcart Pro license blob to flag uploads from this store as
-                    pro-tier. All 43 checks always run regardless of license state — this group only
-                    controls how ironcart.dev tags the uploaded scan run.<br/>
+                    pro-tier. Checks run the same with or without a license, except the Pro
+                    file-integrity baseline diff, which only runs with a valid one. Otherwise this
+                    group only controls how ironcart.dev tags the uploaded scan run.<br/>
                     <br/>
                     The blob is verified offline against a compiled-in Ed25519 public key; no outbound
                     network call leaves your store as part of this verification. Get a blob by
