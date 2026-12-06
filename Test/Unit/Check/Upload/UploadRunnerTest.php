@@ -333,10 +333,12 @@ class UploadRunnerTest extends TestCase
             ['total_active' => 5, 'unenrolled_privileged' => [['user_id' => 3], ['user_id' => 7]]],
             $findings[1]['evidence']
         );
-        // IC-014 shape: truncated hashes stay, plaintext goes.
-        self::assertSame(
-            ['count' => 1, 'username_hashes' => ['0123456789abcdef']],
-            $findings[2]['evidence']
+        // IC-014 shape: counts only. The truncated hashes go as well
+        // as the plaintext; nothing derived from a username is sent.
+        self::assertSame(['count' => 1], $findings[2]['evidence']);
+        self::assertStringNotContainsString(
+            '0123456789abcdef',
+            json_encode($client->invocations[0]['payload'], JSON_THROW_ON_ERROR)
         );
 
         $serialised = json_encode($client->invocations[0]['payload'], JSON_THROW_ON_ERROR);

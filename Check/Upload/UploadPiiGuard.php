@@ -3,33 +3,53 @@
 /**
  * IronCart_Scan — upload PII guard.
  *
- * The one place that decides which keys may leave the store in an upload
- * payload. Owner decision, 2026-12-06 (IronCartLabs/IronCartM2#243): the
- * module never uploads admin usernames. There is no opt-in.
+ * The one place that decides what a finding's evidence may carry when it
+ * leaves the store in an upload payload. Owner decisions, 2026-12-06
+ * (IronCartLabs/IronCartM2#243):
  *
- * Two rules, both applied at any nesting depth and case-insensitively:
+ *   - the module never uploads admin usernames, with no opt-in;
+ *   - it uploads no value derived from a username either, hashes
+ *     included; the admin audit (IC-014) reports counts and flags only.
  *
- *   - Username keys are REMOVED from finding evidence before the payload
- *     is built ({@see self::withoutUsernames()}). A key is a username key
- *     when its name, with punctuation dropped, contains `username`. That
- *     covers the keys the checks write today (`username` in IC-012,
- *     `usernames` in IC-011 / IC-013 / IC-014) and any future spelling
- *     such as `admin_username`, `user_name` or `staleUsernames`. The
- *     scan's local report is not touched: `--include-usernames` still
- *     shows usernames there.
- *   - A payload that still carries a username key, or one of
- *     {@see self::FORBIDDEN_KEYS}, is REFUSED ({@see self::isClean()}).
- *     The upload runner calls this on the finished payload, so a key
- *     that slips past the builder stops the upload instead of leaving.
+ * Three rules. The first two are applied by the payload builder through
+ * {@see self::evidenceForUpload()}; the third is the upload runner's
+ * last check on the finished payload.
+ *
+ *   1. In every finding, any key whose name, with case and punctuation
+ *      ignored, contains `username` is REMOVED, at any depth. That
+ *      covers `username` (IC-012), `usernames` (IC-011 / IC-013 /
+ *      IC-014), `username_hashes` (IC-014) and any other spelling such
+ *      as `admin_username`, `user_name` or `staleUsernameHash`. There
+ *      are no exceptions.
+ *   2. Findings of the checks in {@see self::COUNTS_ONLY_CHECKS} keep
+ *      only their numbers and booleans. Strings and lists are dropped
+ *      whatever they are called, because a derived value does not have
+ *      to sit under a telling key name. IC-014 is on the list: it reads
+ *      admin usernames and login addresses and computes hashes and IP
+ *      prefixes from them. `UploadPiiGuardTest` fails if any other
+ *      check starts reading usernames and hashing or encoding them
+ *      without being added here.
+ *   3. A payload that still carries a username key, one of
+ *      {@see self::FORBIDDEN_KEYS}, or anything but numbers and
+ *      booleans in a counts-only finding is REFUSED
+ *      ({@see self::isClean()}).
+ *
+ * None of this touches the scan's local report: `--include-usernames`
+ * still shows usernames there, and IC-014 still lists its hashes and IP
+ * prefixes there. Whether hashes stay in the local report is undecided.
+ *
+ * There is no exception list, on purpose. Recon's later admin audit is
+ * planned to carry a per-account keyed reference, computed on the store
+ * from the numeric admin ID with a secret that never leaves the store
+ * (IronCartLabs/IronCartM2#255). That is a different, future field: it
+ * is not derived from a username, and nothing here lets it through
+ * today (rule 2 drops every string in an IC-014 finding). #255 has to
+ * add it deliberately, as a named field with its own test, not by
+ * loosening rule 1 or by taking IC-014 off the counts-only list.
  *
  * Before this class the guard named `admin_username` while the checks
  * wrote `username` and `usernames`, so it never matched and
  * `--include-usernames --upload` sent plaintext usernames.
- *
- * {@see self::HASHED_USERNAME_KEYS} is the only exception: IC-014's
- * truncated SHA-256 hashes, which were uploaded before and still are.
- * `UploadPiiGuardTest` scans every check's source and fails if a check
- * writes a username-shaped key that this guard would let through.
  *
  * @copyright Copyright (c) Ironcart (https://ironcart.dev)
  * @license   MIT
@@ -40,7 +60,7 @@ declare(strict_types=1);
 namespace IronCart\Scan\Check\Upload;
 
 /**
- * Removes username keys from upload evidence and refuses payloads that carry PII keys.
+ * Removes username-derived data from upload evidence and refuses payloads that still carry it.
  */
 final class UploadPiiGuard
 {
@@ -58,26 +78,48 @@ final class UploadPiiGuard
     ];
 
     /**
-     * Username-shaped keys that are allowed through because they hold
-     * hashes, not usernames. Lower-case, matched exactly.
+     * Check IDs whose findings are uploaded as counts and flags only.
+     * A finding belongs to a check when its ID equals the check ID or
+     * extends it with a dot (`IC-014.new-admin`).
      *
      * @var list<string>
      */
-    public const HASHED_USERNAME_KEYS = [
-        'username_hashes',
+    public const COUNTS_ONLY_CHECKS = [
+        'IC-014',
     ];
 
     /**
-     * Whether an array key names plaintext usernames.
+     * Whether an array key names usernames or something made from them.
      */
     public static function isUsernameKey(string $key): bool
     {
-        $key = strtolower($key);
-        if (in_array($key, self::HASHED_USERNAME_KEYS, true)) {
-            return false;
+        return str_contains((string) preg_replace('/[^a-z0-9]/', '', strtolower($key)), 'username');
+    }
+
+    /**
+     * Whether a finding ID belongs to a counts-only check.
+     */
+    public static function isCountsOnlyCheck(string $checkId): bool
+    {
+        foreach (self::COUNTS_ONLY_CHECKS as $countsOnly) {
+            if ($checkId === $countsOnly || str_starts_with($checkId, $countsOnly . '.')) {
+                return true;
+            }
         }
 
-        return str_contains((string) preg_replace('/[^a-z0-9]/', '', $key), 'username');
+        return false;
+    }
+
+    /**
+     * The evidence of one finding as it may be uploaded (rules 1 and 2).
+     */
+    public static function evidenceForUpload(string $checkId, mixed $evidence): mixed
+    {
+        if (self::isCountsOnlyCheck($checkId)) {
+            return self::countsAndFlags($evidence);
+        }
+
+        return self::withoutUsernames($evidence);
     }
 
     /**
@@ -102,10 +144,62 @@ final class UploadPiiGuard
     }
 
     /**
+     * Keep only the numbers and booleans of an evidence array: counts,
+     * thresholds and flags. Strings, lists and nested records are
+     * dropped, and so is any username key.
+     *
+     * @return array<string,int|float|bool>
+     */
+    public static function countsAndFlags(mixed $evidence): array
+    {
+        if (!is_array($evidence)) {
+            return [];
+        }
+
+        $out = [];
+        foreach ($evidence as $key => $value) {
+            if (!is_string($key) || self::isUsernameKey($key)) {
+                continue;
+            }
+            if (is_int($value) || is_float($value) || is_bool($value)) {
+                $out[$key] = $value;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * True when the finished payload obeys all three rules.
+     */
+    public static function isClean(mixed $payload): bool
+    {
+        if (!self::hasNoPiiKey($payload)) {
+            return false;
+        }
+
+        $findings = is_array($payload) ? ($payload['findings'] ?? []) : [];
+        if (!is_array($findings)) {
+            return false;
+        }
+        foreach ($findings as $finding) {
+            if (!is_array($finding) || !self::isCountsOnlyCheck((string) ($finding['check_id'] ?? ''))) {
+                continue;
+            }
+            $evidence = $finding['evidence'] ?? [];
+            if ($evidence !== self::countsAndFlags($evidence)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * True when no key anywhere in the tree is a username key or one of
      * {@see self::FORBIDDEN_KEYS}.
      */
-    public static function isClean(mixed $node): bool
+    private static function hasNoPiiKey(mixed $node): bool
     {
         if (!is_array($node)) {
             return true;
@@ -118,7 +212,7 @@ final class UploadPiiGuard
             if (is_string($key) && in_array(strtolower($key), self::FORBIDDEN_KEYS, true)) {
                 return false;
             }
-            if (!self::isClean($value)) {
+            if (!self::hasNoPiiKey($value)) {
                 return false;
             }
         }

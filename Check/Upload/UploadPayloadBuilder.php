@@ -28,11 +28,12 @@
  *
  * Hard invariants enforced here:
  *
- *   - Admin usernames never leave the store (#243). The admin checks
- *     put them in finding evidence when the operator passes
- *     `--include-usernames`; {@see self::build()} always removes them
- *     from the uploaded copy through {@see UploadPiiGuard}, which owns
- *     the rule. There is no opt-in. The local report is not affected.
+ *   - No admin username, and no value derived from one, leaves the
+ *     store (#243). {@see self::build()} passes every finding's evidence
+ *     through {@see UploadPiiGuard}, which owns the rule: username keys
+ *     are removed from every finding, hashes included, and the admin
+ *     audit (IC-014) is reduced to counts and flags. There is no opt-in
+ *     and no exception list. The local report is not affected.
  *   - The output array has no email keys either; {@see UploadRunner}
  *     checks the finished payload with the same guard and refuses to
  *     send one that carries a forbidden key.
@@ -233,9 +234,12 @@ class UploadPayloadBuilder
                 'check_id' => (string) ($finding['id'] ?? ''),
                 'severity' => (string) ($finding['severity'] ?? ''),
                 'title' => (string) ($finding['title'] ?? ''),
-                // Admin usernames are never uploaded (#243). Counts, admin
-                // user IDs and IC-014's truncated username hashes stay.
-                'evidence' => UploadPiiGuard::withoutUsernames($finding['evidence'] ?? null),
+                // Nothing derived from an admin username is uploaded
+                // (#243). The guard decides per check what stays.
+                'evidence' => UploadPiiGuard::evidenceForUpload(
+                    (string) ($finding['id'] ?? ''),
+                    $finding['evidence'] ?? null
+                ),
                 'remediation_url' => (string) ($finding['remediation_url'] ?? ''),
             ];
         }

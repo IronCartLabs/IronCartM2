@@ -115,13 +115,13 @@ class ScanCommand extends Command
                 // first `T_CONSTANT_ENCAPSED_STRING` token after `__(`, so a
                 // `'foo' . 'bar'` expression would extract just `'foo'` and
                 // silently lose the rest of the phrase.
-                (string) __('Include admin usernames in finding evidence in the local report. Off by default — usernames are PII and must be opted into per run. Usernames are never uploaded: --upload always leaves them out.')
+                (string) __('Include admin usernames in finding evidence in the local report. Off by default — usernames are PII and must be opted into per run. Usernames, and values derived from them such as hashes, are never uploaded: --upload always leaves them out.')
             )
             ->addOption(
                 self::OPTION_UPLOAD,
                 null,
                 InputOption::VALUE_NONE,
-                (string) __('After the scan completes, upload the findings to ironcart.dev for hosted viewing. Requires Stores → Configuration → Ironcart → Scan Upload → Enable, plus a token. Off by default. Sends the findings with their evidence, the composer package list, the Magento version and edition, the module version, the store base URL and, if one is configured, the Pro license blob. Admin usernames are never sent. See docs/UPLOAD.md.')
+                (string) __('After the scan completes, upload the findings to ironcart.dev for hosted viewing. Requires Stores → Configuration → Ironcart → Scan Upload → Enable, plus a token. Off by default. Sends the findings with their evidence, the composer package list, the Magento version and edition, the module version, the store base URL and, if one is configured, the Pro license blob. Admin usernames and values derived from them are never sent. See docs/UPLOAD.md.')
             )
             ->addOption(
                 self::OPTION_LICENSE,

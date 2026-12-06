@@ -45,9 +45,10 @@ class UploadRunner
      *     severity:string,
      *     evidence:mixed,
      *     remediation_url:string
-     * }> $findings Admin usernames in their evidence are never uploaded: the
-     *              payload builder removes them and this runner refuses a
-     *              payload that still carries one. There is no opt-in.
+     * }> $findings Admin usernames in their evidence, and values derived from
+     *              them, are never uploaded: the payload builder removes them
+     *              and this runner refuses a payload that still carries one.
+     *              There is no opt-in.
      */
     public function run(array $findings): UploadRunnerOutcome
     {
@@ -93,11 +94,12 @@ class UploadRunner
             );
         }
 
-        // Hard invariant — no admin email and no admin username key
-        // anywhere in the payload tree. The builder has already removed
-        // usernames from finding evidence; this is the defense-in-depth
+        // Hard invariant — no admin email, no admin username key and
+        // nothing but counts and flags in an admin-audit finding,
+        // anywhere in the payload tree. The builder has already applied
+        // the guard to finding evidence; this is the defense-in-depth
         // check on the finished payload, in case a future refactor adds
-        // a field that bypasses it. One guard owns both rules (#243).
+        // a field that bypasses it. One guard owns the rules (#243).
         if (!UploadPiiGuard::isClean($payload)) {
             return new UploadRunnerOutcome(
                 UploadRunnerOutcome::EXIT_MISCONFIGURED,
