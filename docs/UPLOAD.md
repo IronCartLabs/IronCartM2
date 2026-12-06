@@ -78,45 +78,56 @@ Notes on the shape:
   ([#243](https://github.com/IronCartLabs/IronCartM2/issues/243)).
 - `license_blob` is added at the top level only when a Pro license is
   configured and verifies.
-- `evidence` is whatever the check recorded, minus plaintext admin
-  usernames (next section). It can include file paths, config values,
+- `evidence` is whatever the check recorded, minus admin usernames
+  (next section). It can include file paths, config values,
   admin user IDs (IC-012) and, from IC-014, truncated SHA-256 hashes of
   admin usernames and `/24` / `/48` prefixes of admin login IPs.
 
 The request also carries your upload token in the `Authorization`
 header.
 
-## Admin usernames
+## Admin usernames are never uploaded
 
-Plaintext admin usernames do **not** leave the store unless you ask for
-exactly that.
+The module never sends admin usernames to ironcart.dev. There is no
+option that turns this on.
 
 | Flags | Local report | Upload payload |
 |---|---|---|
 | `--upload` | no usernames | no usernames |
 | `--include-usernames --upload` | usernames in IC-011 / IC-012 / IC-013 / IC-014 evidence | **no usernames** (removed before sending) |
-| `--include-usernames --upload --upload-usernames` | usernames | usernames |
-| `--upload --upload-usernames` | no usernames | no usernames (nothing was collected) |
-| Scheduled scan (cron) | n/a | never |
+| Scheduled scan (cron) | n/a | no usernames |
 
-`--include-usernames` decides whether plaintext usernames are recorded
-in finding evidence. `--upload-usernames` decides whether they may be
-sent. The payload
-builder removes every `username` / `usernames` key from finding
-evidence unless `--upload-usernames` was passed, and the upload runner
-refuses to send a payload that still contains one. When usernames were
-collected but not sent, the command prints `Admin usernames were left
-out of the upload.`
+`--include-usernames` only decides whether usernames are recorded in
+the local report. One class, `Check/Upload/UploadPiiGuard.php`, owns
+the upload rule:
 
-Before this change, `--include-usernames --upload` sent the usernames:
-the module's reject-list named `admin_username`, but the checks write
-`username` and `usernames`
+- the payload builder removes every username key from finding
+  evidence, at any depth. A key counts as a username key when its
+  name, ignoring case and punctuation, contains `username`: that
+  covers `username` and `usernames` (what the checks write) and
+  spellings such as `admin_username` or `user_name`;
+- the upload runner then checks the finished payload with the same
+  rule and refuses to send it if such a key is still there.
+
+The one exception is `username_hashes`, IC-014's truncated SHA-256
+hashes of admin usernames, which are uploaded. They are unsalted, so a
+common username such as `admin` can be recognised from its hash.
+
+When usernames were collected but not sent, the command prints `Admin
+usernames were left out of the upload. They are in the local report
+only.`
+
+Releases v1.2.0 to v1.6.3 did send the usernames when
+`--include-usernames` and `--upload` were combined: the reject-list
+named `admin_username`, but the checks write `username` and
+`usernames`, so it never matched
 ([#243](https://github.com/IronCartLabs/IronCartM2/issues/243)).
 
 ## What is NEVER sent
 
-- **Admin email.** The module rejects any payload whose tree contains
-  a key matching `admin_email`, `operator_email`, `admin_username`, or
+- **Admin usernames.** See the section above.
+- **Admin email.** The module refuses to send any payload whose tree
+  contains a key matching `admin_email`, `operator_email` or
   `admin_user_email`. The IronCartWeb ingest endpoint also rejects
   these keys with a 422 — defense in depth.
 - **Customer or order PII.** No customer table, no order table, no

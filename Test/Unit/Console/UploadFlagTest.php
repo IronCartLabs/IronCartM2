@@ -123,9 +123,9 @@ class UploadFlagTest extends TestCase
 
     public function testIncludeUsernamesAloneDoesNotUploadUsernames(): void
     {
-        // #243 — the two older flags together used to send plaintext
-        // admin usernames to ironcart.dev as a side effect. The local
-        // report still carries them; the upload does not.
+        // #243 — the two flags together used to send plaintext admin
+        // usernames to ironcart.dev as a side effect. The local report
+        // still carries them; the upload never does.
         $client = new FakeUploadClient();
         $tester = $this->makeTester($client, enabled: true, token: 'tok', withUsernameCheck: true);
 
@@ -142,39 +142,71 @@ class UploadFlagTest extends TestCase
         self::assertStringContainsString('left out of the upload', $display);
     }
 
-    public function testUploadUsernamesOptInSendsUsernames(): void
+    public function testThereIsNoOptionThatUploadsUsernames(): void
     {
-        $client = new FakeUploadClient();
-        $tester = $this->makeTester($client, enabled: true, token: 'tok', withUsernameCheck: true);
+        // Owner decision 2026-12-06: the module never uploads admin
+        // usernames and offers no opt-in. Every option of the command is
+        // tried together with `--include-usernames --upload`; none of
+        // them may put a username in the payload.
+        $inputs = $this->optionInputs();
+        self::assertNotEmpty($inputs);
+        self::assertArrayNotHasKey('--upload-usernames', $inputs);
 
-        $exit = $tester->execute([
-            '--upload' => true,
-            '--include-usernames' => true,
-            '--upload-usernames' => true,
-        ]);
+        foreach ($inputs as $name => $value) {
+            $client = new FakeUploadClient();
+            $tester = $this->makeTester($client, enabled: true, token: 'tok', withUsernameCheck: true);
 
-        self::assertSame(ScanCommand::EXIT_OK, $exit);
-        $payload = $client->invocations[0]['payload'];
-        self::assertSame(
-            ['stale_count' => 1, 'usernames' => ['alice.admin']],
-            $payload['findings'][0]['evidence']
-        );
-        self::assertStringNotContainsString('left out of the upload', $tester->getDisplay());
+            $tester->execute(['--upload' => true, '--include-usernames' => true, $name => $value]);
+
+            self::assertCount(1, $client->invocations, sprintf('Expected one upload with option %s', $name));
+            self::assertStringNotContainsString(
+                'alice.admin',
+                json_encode($client->invocations[0]['payload'], JSON_THROW_ON_ERROR),
+                sprintf('Option %s let an admin username into the upload payload', $name)
+            );
+        }
     }
 
-    public function testUploadUsernamesWithoutIncludeUsernamesSendsNone(): void
+    public function testUploadUsernamesOptionDoesNotExist(): void
     {
-        // `--upload-usernames` does not switch username collection on:
-        // without `--include-usernames` no check records them.
-        $client = new FakeUploadClient();
-        $tester = $this->makeTester($client, enabled: true, token: 'tok', withUsernameCheck: true);
+        $tester = $this->makeTester(new FakeUploadClient(), enabled: true, token: 'tok');
 
-        $exit = $tester->execute(['--upload' => true, '--upload-usernames' => true]);
+        $this->expectException(\Symfony\Component\Console\Exception\InvalidOptionException::class);
+        $tester->execute(['--upload' => true, '--upload-usernames' => true]);
+    }
 
-        self::assertSame(ScanCommand::EXIT_OK, $exit);
-        $payload = $client->invocations[0]['payload'];
-        self::assertSame(['stale_count' => 1], $payload['findings'][0]['evidence']);
-        self::assertStringNotContainsString('alice.admin', $tester->getDisplay());
+    /**
+     * One input per option the command defines, read from the command
+     * itself so a new option is covered without editing this test.
+     *
+     * @return array<string,mixed>
+     */
+    private function optionInputs(): array
+    {
+        $command = new ScanCommand(
+            new ScanEngineRunner(
+                new CheckRegistry([]),
+                new ReportBuilder(),
+                $this->createMock(ProductMetadataInterface::class)
+            ),
+            new ReportRenderer(),
+            new ScanSession(),
+            $this->createMock(UploadRunner::class)
+        );
+
+        $inputs = [];
+        foreach ($command->getDefinition()->getOptions() as $option) {
+            if (in_array($option->getName(), ['upload', 'include-usernames', 'output'], true)) {
+                continue;
+            }
+            $value = $option->acceptValue() ? 'x' : true;
+            if ($option->getName() === 'format') {
+                $value = 'json';
+            }
+            $inputs['--' . $option->getName()] = $value;
+        }
+
+        return $inputs;
     }
 
     /**

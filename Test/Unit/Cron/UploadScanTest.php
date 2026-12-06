@@ -157,9 +157,9 @@ class UploadScanTest extends TestCase
 
     public function testCronNeverUploadsPlaintextAdminUsernames(): void
     {
-        // #243 — the cron has no username opt-in. Even if a finding
-        // reaches it with plaintext usernames in evidence, they must not
-        // be in the POSTed payload.
+        // #243 — admin usernames are never uploaded. Even if a finding
+        // reaches the cron with plaintext usernames in evidence, they
+        // must not be in the POSTed payload.
         $client = new FakeUploadClient();
         $registry = new CheckRegistry([
             'IC-011' => new class implements CheckInterface {

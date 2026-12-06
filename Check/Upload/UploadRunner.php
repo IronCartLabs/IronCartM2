@@ -5,8 +5,8 @@
  *
  * Sits between `bin/magento ironcart:scan --upload` and the hardened HTTP
  * client. Owns the policy decisions the CLI command MUST get right every
- * time: opt-in gate, token check, payload-size guard, no-admin-email
- * invariant, response-handling rules.
+ * time: opt-in gate, token check, payload-size guard, the no-PII
+ * invariant ({@see UploadPiiGuard}), response-handling rules.
  *
  * The CLI command is a thin shell that delegates to this class so the
  * unit tests can exercise the policy directly without spinning up a
@@ -28,20 +28,6 @@ use Throwable;
  */
 class UploadRunner
 {
-    /**
-     * Keys the payload must never contain at any nesting level. The
-     * recursive walk in {@see assertNoPiiKeys()} enforces this; the
-     * unit test mirrors the check by introspecting the serialised JSON.
-     *
-     * @var list<string>
-     */
-    private const FORBIDDEN_PAYLOAD_KEYS = [
-        'admin_email',
-        'operator_email',
-        'admin_username',
-        'admin_user_email',
-    ];
-
     public function __construct(
         private readonly UploadConfig $config,
         private readonly UploadPayloadBuilder $payloadBuilder,
@@ -59,13 +45,11 @@ class UploadRunner
      *     severity:string,
      *     evidence:mixed,
      *     remediation_url:string
-     * }> $findings
-     * @param bool $includeUsernames Upload plaintext admin usernames found in finding
-     *                               evidence. Default false: the payload builder removes
-     *                               them, and this runner refuses to send a payload that
-     *                               still carries one. The cron never passes true.
+     * }> $findings Admin usernames in their evidence are never uploaded: the
+     *              payload builder removes them and this runner refuses a
+     *              payload that still carries one. There is no opt-in.
      */
-    public function run(array $findings, bool $includeUsernames = false): UploadRunnerOutcome
+    public function run(array $findings): UploadRunnerOutcome
     {
         // Gate 1 — opt-in default OFF. Never opens a socket.
         if (!$this->config->isEnabled()) {
@@ -94,7 +78,7 @@ class UploadRunner
         // Build payload. Module-side size guards short-circuit before
         // any socket work.
         try {
-            $payload = $this->payloadBuilder->build($findings, $includeUsernames);
+            $payload = $this->payloadBuilder->build($findings);
         } catch (PayloadTooLargeException $e) {
             return new UploadRunnerOutcome(
                 UploadRunnerOutcome::EXIT_MISCONFIGURED,
@@ -109,16 +93,12 @@ class UploadRunner
             );
         }
 
-        // Hard invariant — no admin email / operator email anywhere in
-        // the payload tree. This is a defense-in-depth check in case a
-        // future refactor accidentally re-adds the field; the IronCartWeb
-        // ingest endpoint will also 422 on these keys. Plaintext admin
-        // usernames join the forbidden set unless the operator opted in
-        // to uploading them (#243).
-        $forbiddenKeys = $includeUsernames
-            ? self::FORBIDDEN_PAYLOAD_KEYS
-            : array_merge(self::FORBIDDEN_PAYLOAD_KEYS, UploadPayloadBuilder::USERNAME_EVIDENCE_KEYS);
-        if (!$this->assertNoPiiKeys($payload, $forbiddenKeys)) {
+        // Hard invariant — no admin email and no admin username key
+        // anywhere in the payload tree. The builder has already removed
+        // usernames from finding evidence; this is the defense-in-depth
+        // check on the finished payload, in case a future refactor adds
+        // a field that bypasses it. One guard owns both rules (#243).
+        if (!UploadPiiGuard::isClean($payload)) {
             return new UploadRunnerOutcome(
                 UploadRunnerOutcome::EXIT_MISCONFIGURED,
                 '',
@@ -164,29 +144,6 @@ class UploadRunner
             return $base . ' Upgrade at: ' . $upgradeUrl;
         }
         return $base . ' Upgrade at: https://ironcart.dev/pricing.';
-    }
-
-    /**
-     * Walk the payload recursively and reject any nested key from the
-     * given forbidden list. Returns true if the payload is clean.
-     *
-     * @param mixed        $node
-     * @param list<string> $forbiddenKeys Lower-case key names.
-     */
-    private function assertNoPiiKeys(mixed $node, array $forbiddenKeys): bool
-    {
-        if (!is_array($node)) {
-            return true;
-        }
-        foreach ($node as $key => $value) {
-            if (is_string($key) && in_array(strtolower($key), $forbiddenKeys, true)) {
-                return false;
-            }
-            if (!$this->assertNoPiiKeys($value, $forbiddenKeys)) {
-                return false;
-            }
-        }
-        return true;
     }
 
     /**

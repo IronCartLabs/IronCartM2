@@ -28,9 +28,9 @@
  *   - When the cron is enabled but Scan Upload is disabled — the scan
  *     still runs, nothing is sent, and a warning line says the upload
  *     was skipped (not "succeeded").
- *   - The cron never uploads plaintext admin usernames: it does not set
- *     the include-usernames session flag and calls the upload runner
- *     without the username opt-in.
+ *   - The cron never uploads admin usernames. It does not set the
+ *     include-usernames session flag, and the upload path removes
+ *     usernames from every payload in any case (#243).
  *   - 402 (free-tier exhausted) is logged with the `upgrade_url` returned
  *     by the server and surfaces as a throwable so Magento's standard
  *     cron-failure surface picks it up. This is the only failure shape

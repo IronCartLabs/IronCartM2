@@ -28,16 +28,14 @@
  *
  * Hard invariants enforced here:
  *
- *   - The output array has NO `admin_email`, NO `operator_email`, NO
- *     `admin_username` keys at any nesting depth. A unit test asserts this
- *     by recursively walking the serialised JSON.
- *   - Plaintext admin usernames do not leave the store by default. The
- *     admin checks put them in finding evidence under the `username` /
- *     `usernames` keys when the operator passes `--include-usernames`;
- *     {@see self::build()} removes those keys from the uploaded copy
- *     unless the caller passes `$includeUsernames = true`, which the CLI
- *     only does for the separate `--upload-usernames` flag (#243). The
- *     local report is not affected.
+ *   - Admin usernames never leave the store (#243). The admin checks
+ *     put them in finding evidence when the operator passes
+ *     `--include-usernames`; {@see self::build()} always removes them
+ *     from the uploaded copy through {@see UploadPiiGuard}, which owns
+ *     the rule. There is no opt-in. The local report is not affected.
+ *   - The output array has no email keys either; {@see UploadRunner}
+ *     checks the finished payload with the same guard and refuses to
+ *     send one that carries a forbidden key.
  *   - `composer_packages.length > 1000` OR `findings.length > 500` →
  *     {@see PayloadTooLargeException}. The bounds mirror the server's
  *     413 cutoffs.
@@ -87,15 +85,6 @@ class UploadPayloadBuilder
      */
     public const MAX_COMPOSER_PACKAGES = 1000;
 
-    /**
-     * Evidence keys that carry plaintext admin usernames (IC-011, IC-012,
-     * IC-013, IC-014 under `--include-usernames`). Matched
-     * case-insensitively at any depth of a finding's evidence.
-     *
-     * @var list<string>
-     */
-    public const USERNAME_EVIDENCE_KEYS = ['username', 'usernames'];
-
     private const CONFIG_BASE_URL = 'web/secure/base_url';
     private const CONFIG_FALLBACK_BASE_URL = 'web/unsecure/base_url';
 
@@ -118,8 +107,6 @@ class UploadPayloadBuilder
      *     evidence:mixed,
      *     remediation_url:string
      * }> $findings Findings produced by {@see \IronCart\Scan\Check\CheckRegistry::runAll()}.
-     * @param bool $includeUsernames Upload plaintext admin usernames found in evidence.
-     *                               Default false: they are removed from the payload.
      *
      * @throws PayloadTooLargeException When the payload would exceed the server's 413 cutoff.
      *
@@ -143,7 +130,7 @@ class UploadPayloadBuilder
      *     license_blob?:string
      * }
      */
-    public function build(array $findings, bool $includeUsernames = false): array
+    public function build(array $findings): array
     {
         if (count($findings) > self::MAX_FINDINGS) {
             throw new PayloadTooLargeException(sprintf(
@@ -174,7 +161,7 @@ class UploadPayloadBuilder
                 'module_version' => $moduleVersion,
                 'composer_packages' => $packages,
             ],
-            'findings' => $this->reshapeFindings($findings, $includeUsernames),
+            'findings' => $this->reshapeFindings($findings),
         ];
 
         // #103 — only forward a license blob when the merchant has one
@@ -229,7 +216,6 @@ class UploadPayloadBuilder
      *     evidence:mixed,
      *     remediation_url:string
      * }> $findings
-     * @param bool $includeUsernames Keep plaintext admin usernames in evidence.
      *
      * @return list<array{
      *     check_id:string,
@@ -239,42 +225,20 @@ class UploadPayloadBuilder
      *     remediation_url:string
      * }>
      */
-    private function reshapeFindings(array $findings, bool $includeUsernames): array
+    private function reshapeFindings(array $findings): array
     {
         $out = [];
         foreach ($findings as $finding) {
-            $evidence = $finding['evidence'] ?? null;
             $out[] = [
                 'check_id' => (string) ($finding['id'] ?? ''),
                 'severity' => (string) ($finding['severity'] ?? ''),
                 'title' => (string) ($finding['title'] ?? ''),
-                'evidence' => $includeUsernames ? $evidence : $this->withoutUsernames($evidence),
+                // Admin usernames are never uploaded (#243). Counts, admin
+                // user IDs and IC-014's truncated username hashes stay.
+                'evidence' => UploadPiiGuard::withoutUsernames($finding['evidence'] ?? null),
                 'remediation_url' => (string) ($finding['remediation_url'] ?? ''),
             ];
         }
-        return $out;
-    }
-
-    /**
-     * Return a copy of an evidence tree with every
-     * {@see self::USERNAME_EVIDENCE_KEYS} entry removed, at any depth.
-     * Counts, admin user IDs and the truncated username hashes IC-014
-     * emits are left as they are.
-     */
-    private function withoutUsernames(mixed $node): mixed
-    {
-        if (!is_array($node)) {
-            return $node;
-        }
-
-        $out = [];
-        foreach ($node as $key => $value) {
-            if (is_string($key) && in_array(strtolower($key), self::USERNAME_EVIDENCE_KEYS, true)) {
-                continue;
-            }
-            $out[$key] = $this->withoutUsernames($value);
-        }
-
         return $out;
     }
 

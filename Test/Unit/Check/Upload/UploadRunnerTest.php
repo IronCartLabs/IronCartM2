@@ -308,11 +308,11 @@ class UploadRunnerTest extends TestCase
         self::assertFalse($misconfigured->skipped);
     }
 
-    public function testPlaintextAdminUsernamesAreRemovedFromTheUploadByDefault(): void
+    public function testAdminUsernamesAreNeverUploaded(): void
     {
         // #243 — `--include-usernames` puts plaintext usernames in the
-        // evidence of IC-011 / IC-012 / IC-013 / IC-014. They must not
-        // leave the store unless the caller opts in explicitly.
+        // evidence of IC-011 / IC-012 / IC-013 / IC-014. They never
+        // leave the store: run() has no parameter that lets them through.
         $client = new FakeUploadClient();
         $runner = $this->makeRunner(enabled: true, token: 'tok', client: $client);
 
@@ -346,19 +346,15 @@ class UploadRunnerTest extends TestCase
         self::assertStringNotContainsString('"usernames"', $serialised);
     }
 
-    public function testPlaintextAdminUsernamesAreUploadedOnlyWithTheExplicitOptIn(): void
+    public function testRunTakesNoUsernameOptIn(): void
     {
-        $client = new FakeUploadClient();
-        $runner = $this->makeRunner(enabled: true, token: 'tok', client: $client);
-        $input = $this->findingsWithUsernames();
+        // Owner decision 2026-12-06: no opt-in. Pin the signature so a
+        // second parameter cannot come back unnoticed.
+        $run = new \ReflectionMethod(UploadRunner::class, 'run');
+        self::assertSame(1, $run->getNumberOfParameters());
 
-        $outcome = $runner->run($input, true);
-
-        self::assertSame(UploadRunnerOutcome::EXIT_OK, $outcome->exitCode);
-        $findings = $client->invocations[0]['payload']['findings'];
-        self::assertSame($input[0]['evidence'], $findings[0]['evidence']);
-        self::assertSame($input[1]['evidence'], $findings[1]['evidence']);
-        self::assertSame($input[2]['evidence'], $findings[2]['evidence']);
+        $build = new \ReflectionMethod(UploadPayloadBuilder::class, 'build');
+        self::assertSame(1, $build->getNumberOfParameters());
     }
 
     /**
