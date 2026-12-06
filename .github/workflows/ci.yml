@@ -16,6 +16,51 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Advisory ignores for the throwaway Magento sandbox install (#252).
+  #
+  # Scope: merged into `config.audit.ignore` of the generated Magento
+  # project's composer.json (`$GITHUB_WORKSPACE/.magento`) by the
+  # "Prepare Magento source" steps, for Magento 2.4.7 and 2.4.8 cells
+  # only. Never applied to this module's composer.json, to the lint or
+  # unit jobs, or to the 2.4.9 cells. `block-insecure` stays on: every
+  # other advisory, on every package, still blocks. `apply: block` lifts
+  # only the version blocking; `composer audit` still reports both.
+  #
+  # Why: Magento 2.4.7 requires web-token/jwt-framework ^3.1 and 2.4.8
+  # requires ^3.4 on every patch level (2.4.8 GA to -p5, the newest).
+  # 3.4.13 is the last 3.x release; upstream states the 3.4 branch gets
+  # no more fixes. These two advisories cover all of 3.x, so no 2.4.7 or
+  # 2.4.8 release can be installed while they block:
+  #   PKSA-nw7t-jkd4-nbqj  GHSA-47cp-rxmj-fwr5, published 2026-11-29,
+  #     affects <4.2.9. CPU denial of service on PHP without GMP
+  #     (PS256/384/512 verification, RSA-OAEP/RSA1_5 decryption).
+  #   PKSA-v91r-5yvq-6fb3  GHSA-9wrh-rc32-f9pr, published 2026-12-04,
+  #     affects <4.2.10 and 4.3.0. CPU denial of service through the
+  #     shared headers of a general JSON JWE.
+  # Both need an attacker to send tokens to a running store. The sandbox
+  # lives for one CI job on the runner's private Docker network, serves
+  # no traffic and holds no real keys or data.
+  #
+  # Only these two IDs are listed. The 16 older advisories Composer
+  # names in the same error cover 3.4.12 and below and stay blocking, so
+  # the resolver can pick 3.4.13 and nothing older.
+  #
+  # Remove when Adobe ships 2.4.7 / 2.4.8 patches on jwt-framework ^4
+  # (2.4.9 already requires ^4.0), or when those lines leave the matrix.
+  # Do not add IDs here without agent:security review.
+  SANDBOX_JWT3_ADVISORY_IGNORES: |
+    {
+      "PKSA-nw7t-jkd4-nbqj": {
+        "apply": "block",
+        "reason": "IronCartM2#252: jwt-framework 3.x is EOL, Magento 2.4.7/2.4.8 pin it. DoS only; throwaway CI sandbox."
+      },
+      "PKSA-v91r-5yvq-6fb3": {
+        "apply": "block",
+        "reason": "IronCartM2#252: jwt-framework 3.x is EOL, Magento 2.4.7/2.4.8 pin it. DoS only; throwaway CI sandbox."
+      }
+    }
+
 jobs:
   i18n:
     name: i18n CSV completeness (en_US)
@@ -469,6 +514,18 @@ jobs:
           # because of the ext-zip + ext-curl native speed-up.
           (
             cd "${GITHUB_WORKSPACE}/.magento"
+            case "${MAGENTO_VERSION}" in
+              2.4.8*)
+                # #252 — see SANDBOX_JWT3_ADVISORY_IGNORES at the top of
+                # this file. Two advisory IDs, this sandbox project
+                # only. jq's `+` errors (and set -e fails the step) if
+                # upstream ever ships audit.ignore as a list.
+                jq --argjson add "${SANDBOX_JWT3_ADVISORY_IGNORES}" \
+                  '.config.audit.ignore = ((.config.audit.ignore // {}) + $add)' \
+                  composer.json > composer.json.tmp
+                mv composer.json.tmp composer.json
+                ;;
+            esac
             composer install --no-interaction --no-progress
           )
 
@@ -738,6 +795,18 @@ jobs:
             "${GITHUB_WORKSPACE}/.magento"
           (
             cd "${GITHUB_WORKSPACE}/.magento"
+            case "${MAGENTO_VERSION}" in
+              2.4.8*)
+                # #252 — see SANDBOX_JWT3_ADVISORY_IGNORES at the top of
+                # this file. The in-container `composer require` below
+                # reads the same project composer.json, so it resolves
+                # under the same two ignores and no others.
+                jq --argjson add "${SANDBOX_JWT3_ADVISORY_IGNORES}" \
+                  '.config.audit.ignore = ((.config.audit.ignore // {}) + $add)' \
+                  composer.json > composer.json.tmp
+                mv composer.json.tmp composer.json
+                ;;
+            esac
             composer install --no-interaction --no-progress
           )
 
@@ -1109,6 +1178,18 @@ jobs:
             "${GITHUB_WORKSPACE}/.magento"
           (
             cd "${GITHUB_WORKSPACE}/.magento"
+            case "${MAGENTO_VERSION}" in
+              2.4.8*)
+                # #252 — see SANDBOX_JWT3_ADVISORY_IGNORES at the top of
+                # this file. The Hyvä `composer require` below reads the
+                # same project composer.json, so it resolves under the
+                # same two ignores and no others.
+                jq --argjson add "${SANDBOX_JWT3_ADVISORY_IGNORES}" \
+                  '.config.audit.ignore = ((.config.audit.ignore // {}) + $add)' \
+                  composer.json > composer.json.tmp
+                mv composer.json.tmp composer.json
+                ;;
+            esac
             composer install --no-interaction --no-progress
           )
 
@@ -1295,6 +1376,11 @@ jobs:
         #     every other package and every other cell. Drop the ignore
         #     if Adobe ships a 2.4.7 patch on flysystem ^3, or when the
         #     2.4.7 line leaves the matrix.
+        #   - 2.4.7 and 2.4.8 need two more scoped ignores (#252): both
+        #     lines pin web-token/jwt-framework 3.x, which is EOL and
+        #     fully covered by two advisories since 2026-11-29. IDs,
+        #     scope and removal condition are documented once, on
+        #     SANDBOX_JWT3_ADVISORY_IGNORES at the top of this file.
         #   - 2.4.8-p2 / -p3 match the highest 2.4.8 patches known
         #     clean on the runner PHP at PR time; staying at -p2 (in
         #     parallel with the default `integration` cell) keeps the
@@ -1410,10 +1496,25 @@ jobs:
                 # #229 — see the matrix comment block. Ignore only
                 # PKSA-w9tt-7782-78jx (league/flysystem <=3.35.2) for
                 # the 2.4.7 line, which pins flysystem ^2.4 on every
-                # patch level. `block-insecure` stays enabled. jq's
-                # `+=` errors (and set -e fails the step) if upstream
-                # ever ships audit.ignore in object form.
-                jq '.config.audit.ignore += ["PKSA-w9tt-7782-78jx"]' composer.json > composer.json.tmp
+                # patch level. `block-insecure` stays enabled. Object
+                # form since #252 so it can sit beside the jwt-framework
+                # entries below; a plain reason string keeps the #229
+                # behaviour (ignored for blocking and audit). jq's `+`
+                # errors (and set -e fails the step) if upstream ever
+                # ships audit.ignore as a list.
+                jq '.config.audit.ignore = ((.config.audit.ignore // {}) + {"PKSA-w9tt-7782-78jx": "IronCartM2#229: Magento 2.4.7 pins league/flysystem ^2.4, no fixed 2.x. Low severity; throwaway CI sandbox."})' \
+                  composer.json > composer.json.tmp
+                mv composer.json.tmp composer.json
+                ;;
+            esac
+            case "${MAGENTO_VERSION}" in
+              2.4.7*|2.4.8*)
+                # #252 — see SANDBOX_JWT3_ADVISORY_IGNORES at the top of
+                # this file. 2.4.7 requires jwt-framework ^3.1 and 2.4.8
+                # ^3.4; the 2.4.9 cells (^4.0) get no ignore.
+                jq --argjson add "${SANDBOX_JWT3_ADVISORY_IGNORES}" \
+                  '.config.audit.ignore = ((.config.audit.ignore // {}) + $add)' \
+                  composer.json > composer.json.tmp
                 mv composer.json.tmp composer.json
                 ;;
             esac
