@@ -218,16 +218,25 @@ class UploadPiiGuardTest extends TestCase
      */
     private function usernameShapedLiteralsInCheckSources(): array
     {
-        $checkDir = self::MODULE_ROOT . '/Check';
+        // realpath(): MODULE_ROOT is `<this dir>/../../../..`, so the raw
+        // path of every file would itself contain `/Check/Upload/`.
+        $checkDir = realpath(self::MODULE_ROOT . '/Check');
+        self::assertIsString($checkDir, 'Check/ directory not found');
+        $checkDir = str_replace('\\', '/', $checkDir);
+
         $found = [];
+        $scanned = 0;
         $files = new \RecursiveIteratorIterator(
             new \RecursiveDirectoryIterator($checkDir, \FilesystemIterator::SKIP_DOTS)
         );
         foreach ($files as $file) {
             $path = str_replace('\\', '/', $file->getPathname());
-            if (!str_ends_with($path, '.php') || str_contains($path, '/Check/Upload/')) {
+            $relative = ltrim(substr($path, strlen($checkDir)), '/');
+            // The upload path itself is the guard, not a check.
+            if (!str_ends_with($relative, '.php') || str_starts_with($relative, 'Upload/')) {
                 continue;
             }
+            $scanned++;
             preg_match_all('/([\'"])([A-Za-z0-9_.-]+)\1/', (string) file_get_contents($path), $matches);
             foreach ($matches[2] as $literal) {
                 $normalised = (string) preg_replace('/[^a-z0-9]/', '', strtolower($literal));
@@ -236,6 +245,8 @@ class UploadPiiGuardTest extends TestCase
                 }
             }
         }
+
+        self::assertGreaterThan(20, $scanned, 'The source scan read too few check files to mean anything.');
 
         $keys = array_keys($found);
         sort($keys);
