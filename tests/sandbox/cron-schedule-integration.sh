@@ -28,8 +28,12 @@
 #      minute, and fails unless an ironcart_scan_upload_cron row reaches
 #      status `success`: the scheduled job is not only planned, Magento
 #      executes it.
-#   5. Prints what the module jobs did (status, messages, live processes,
-#      module log). Informational; nothing in step 5 fails the script.
+#   5. Fails unless an ironcart_scan_consumer_drain row reaches `success`
+#      too, with nothing queued. Before IronCartLabs/IronCartM2#249 that
+#      row stayed `running`. queue-drain-integration.sh covers the drain
+#      in detail; this proves it under a plain `bin/magento cron:run`.
+#   6. Prints what the module jobs did (status, messages, live processes,
+#      module log). Informational.
 #
 # Copyright (c) Ironcart (https://ironcart.dev). Licensed under MIT.
 
@@ -111,7 +115,24 @@ for attempt in $(seq 1 "${ATTEMPTS}"); do
     cron_run
 done
 
+drained=0
+for attempt in $(seq 1 "${ATTEMPTS}"); do
+    drained="$(query "SELECT COUNT(*) FROM cron_schedule WHERE job_code = 'ironcart_scan_consumer_drain' AND status = 'success'")"
+    if [ "${drained}" -gt 0 ]; then
+        break
+    fi
+    echo "attempt ${attempt}/${ATTEMPTS}: ironcart_scan_consumer_drain has not finished yet; running cron again"
+    sleep "${SLEEP_SECONDS}"
+    cron_run
+done
+
 report
+
+if [ "${drained}" -eq 0 ]; then
+    echo "::error::ironcart_scan_consumer_drain never reached status success with nothing queued. The drain job is waiting on an empty queue (see IronCartLabs/IronCartM2#249)."
+    exit 1
+fi
+echo "OK: Magento finished ironcart_scan_consumer_drain (${drained} run(s) with status success)"
 
 if [ "${succeeded}" -eq 0 ]; then
     echo "::error::ironcart_scan_upload_cron was scheduled but never reached status success. Magento is not executing the module's scheduled job (see IronCartLabs/IronCartM2#243)."

@@ -8,13 +8,21 @@
  *   - `ConsumerFactory::get()` is called with the `ironcartScanRunConsumer`
  *     handle so a typo on the consumer name can never silently make
  *     the cron a no-op.
- *   - When the named lock is already held (because a long-lived
- *     supervisor is draining the same queue), the handler logs a skip
- *     line and exits without touching the consumer factory.
+ *   - When nothing is queued, the handler does one lookup and never
+ *     builds the consumer (#249).
+ *   - When the named lock is held (another process is running a scan),
+ *     the handler logs a skip line and exits without touching the
+ *     consumer factory.
+ *   - The handler never takes the lock itself: the consumer's own
+ *     handler does, and most Magento lock providers are not re-entrant
+ *     (#249).
  *   - When the consumer's process() throws, the handler catches and
- *     logs the exception, then releases the lock — it must NEVER
- *     re-throw, because a poison message must not freeze the whole
- *     `ironcart_scan` cron group.
+ *     logs the exception — it must NEVER re-throw, because a poison
+ *     message must not freeze the whole `ironcart_scan` cron group.
+ *
+ * That the drain really returns on an empty queue depends on Magento's
+ * consumer, so tests/sandbox/queue-drain-integration.sh proves it on a
+ * real install.
  *
  * @copyright Copyright (c) Ironcart (https://ironcart.dev)
  * @license   MIT
@@ -25,6 +33,9 @@ declare(strict_types=1);
 namespace IronCart\Scan\Test\Unit\Cron;
 
 use IronCart\Scan\Cron\DrainScanConsumer;
+use Magento\Framework\App\ResourceConnection;
+use Magento\Framework\DB\Adapter\AdapterInterface;
+use Magento\Framework\DB\Select;
 use Magento\Framework\Lock\LockManagerInterface;
 use Magento\Framework\MessageQueue\ConsumerFactory;
 use Magento\Framework\MessageQueue\ConsumerInterface;
@@ -51,17 +62,19 @@ class DrainScanConsumerTest extends TestCase
 
         $lockManager = $this->createMock(LockManagerInterface::class);
         $lockManager->expects(self::once())
-            ->method('lock')
-            ->with(DrainScanConsumer::LOCK_NAME, 0)
-            ->willReturn(true);
-        $lockManager->expects(self::once())
-            ->method('unlock')
+            ->method('isLocked')
             ->with(DrainScanConsumer::LOCK_NAME)
-            ->willReturn(true);
+            ->willReturn(false);
+        // #249 — ScanRunConsumer takes this lock while process() runs.
+        // With the file, cache or zookeeper lock provider a second lock()
+        // in the same process fails, so taking it here would make the
+        // handler put every message back on the queue.
+        $lockManager->expects(self::never())->method('lock');
+        $lockManager->expects(self::never())->method('unlock');
 
         $logger = new RecordingLogger();
 
-        $cron = new DrainScanConsumer($factory, $lockManager, $logger);
+        $cron = new DrainScanConsumer($this->runTable('7'), $factory, $lockManager, $logger);
         $cron->execute();
 
         // The happy path is intentionally quiet — no skip log, no
@@ -70,26 +83,62 @@ class DrainScanConsumerTest extends TestCase
         self::assertSame([], $logger->lines, 'Happy path must not log anything: ' . print_r($logger->lines, true));
     }
 
+    public function testNothingQueuedDoesNotBuildTheConsumer(): void
+    {
+        $factory = $this->createMock(ConsumerFactory::class);
+        $factory->expects(self::never())->method('get');
+
+        $lockManager = $this->createMock(LockManagerInterface::class);
+        $lockManager->expects(self::never())->method(self::anything());
+
+        $logger = new RecordingLogger();
+
+        $cron = new DrainScanConsumer($this->runTable(false), $factory, $lockManager, $logger);
+        $cron->execute();
+
+        self::assertSame([], $logger->lines, 'An idle tick runs every minute and must not log');
+    }
+
+    public function testFailingLookupIsLoggedAndNotRethrown(): void
+    {
+        $resource = $this->createMock(ResourceConnection::class);
+        $resource->method('getConnection')->willThrowException(new RuntimeException('db down'));
+
+        $factory = $this->createMock(ConsumerFactory::class);
+        $factory->expects(self::never())->method('get');
+
+        $logger = new RecordingLogger();
+
+        $cron = new DrainScanConsumer(
+            $resource,
+            $factory,
+            $this->createMock(LockManagerInterface::class),
+            $logger
+        );
+        $cron->execute();
+
+        self::assertCount(1, $logger->lines);
+        self::assertSame('error', $logger->lines[0]['level']);
+    }
+
     public function testLockHeldPathSkipsConsumerFactoryAndLogsOnce(): void
     {
         $factory = $this->createMock(ConsumerFactory::class);
-        // CRITICAL: the lock-held path MUST NOT construct the consumer.
-        // If it does, a supervisor and a cron tick will both pull from
-        // the same DB queue at the same time and double-process scans.
+        // The lock-held path must not construct the consumer: it would
+        // only take a message and put it back.
         $factory->expects(self::never())->method('get');
 
         $lockManager = $this->createMock(LockManagerInterface::class);
         $lockManager->expects(self::once())
-            ->method('lock')
-            ->with(DrainScanConsumer::LOCK_NAME, 0)
-            ->willReturn(false);
-        // No unlock when we never acquired the lock — releasing
-        // someone else's lock would defeat the whole point.
+            ->method('isLocked')
+            ->with(DrainScanConsumer::LOCK_NAME)
+            ->willReturn(true);
+        // Releasing someone else's lock would defeat the whole point.
         $lockManager->expects(self::never())->method('unlock');
 
         $logger = new RecordingLogger();
 
-        $cron = new DrainScanConsumer($factory, $lockManager, $logger);
+        $cron = new DrainScanConsumer($this->runTable('7'), $factory, $lockManager, $logger);
         $cron->execute();
 
         self::assertCount(1, $logger->lines, 'Lock-held path must log exactly one line');
@@ -105,7 +154,7 @@ class DrainScanConsumerTest extends TestCase
         );
     }
 
-    public function testConsumerProcessExceptionIsCaughtAndLoggedAndLockIsReleased(): void
+    public function testConsumerProcessExceptionIsCaughtAndLogged(): void
     {
         $consumer = $this->createMock(ConsumerInterface::class);
         $consumer->method('process')->willThrowException(new RuntimeException('boom'));
@@ -114,17 +163,11 @@ class DrainScanConsumerTest extends TestCase
         $factory->method('get')->willReturn($consumer);
 
         $lockManager = $this->createMock(LockManagerInterface::class);
-        $lockManager->method('lock')->willReturn(true);
-        // The lock MUST be released even on the exception path —
-        // otherwise a single bad message would brick every subsequent
-        // tick forever.
-        $lockManager->expects(self::once())
-            ->method('unlock')
-            ->with(DrainScanConsumer::LOCK_NAME);
+        $lockManager->method('isLocked')->willReturn(false);
 
         $logger = new RecordingLogger();
 
-        $cron = new DrainScanConsumer($factory, $lockManager, $logger);
+        $cron = new DrainScanConsumer($this->runTable('7'), $factory, $lockManager, $logger);
 
         // Must NOT re-throw — Magento would otherwise mark the
         // schedule row as `error` and the operator would have a noisy
@@ -153,7 +196,7 @@ class DrainScanConsumerTest extends TestCase
         // ConsumerFactory throws and the cron logs an error forever.
         self::assertSame('ironcartScanRunConsumer', DrainScanConsumer::CONSUMER_NAME);
         self::assertSame('ironcart_scan_consumer_drain', DrainScanConsumer::LOCK_NAME);
-        self::assertLessThan(60, DrainScanConsumer::MAX_RUNTIME_SECONDS, 'Wall-clock budget must be < 60s so one tick cannot overlap the next');
+        self::assertLessThan(60, DrainScanConsumer::MAX_RUNTIME_SECONDS, 'The slow-tick warning must fire before the next tick is due');
         self::assertGreaterThan(0, DrainScanConsumer::MAX_MESSAGES);
     }
 
@@ -182,5 +225,29 @@ class DrainScanConsumerTest extends TestCase
             'module (ConsumerStalledPredicate freshness threshold, cron tick cadence) ' .
             'assume per-tick = per-scan.'
         );
+    }
+
+    /**
+     * `ironcart_scan_run` lookup returning the given entity_id, or false
+     * for "no queued run", as Magento's fetchOne() does.
+     *
+     * @param string|false $queuedRunId
+     */
+    private function runTable($queuedRunId): ResourceConnection
+    {
+        $select = $this->createMock(Select::class);
+        $select->method('from')->with('ironcart_scan_run', ['entity_id'])->willReturnSelf();
+        $select->method('where')->with('status = ?', 'queued')->willReturnSelf();
+        $select->method('limit')->with(1)->willReturnSelf();
+
+        $connection = $this->createMock(AdapterInterface::class);
+        $connection->method('select')->willReturn($select);
+        $connection->method('fetchOne')->with($select)->willReturn($queuedRunId);
+
+        $resource = $this->createMock(ResourceConnection::class);
+        $resource->method('getConnection')->willReturn($connection);
+        $resource->method('getTableName')->willReturnArgument(0);
+
+        return $resource;
     }
 }
