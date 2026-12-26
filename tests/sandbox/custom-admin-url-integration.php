@@ -60,6 +60,18 @@ $check(
     'IC-020 judged the storefront, a `.test` host it exempts, not the admin domain'
 );
 
+// IC-021: the storefront is plain HTTP; the custom admin URL is HTTPS.
+$byId = array_column($findings, 'evidence', 'id');
+$check(
+    ($byId['IC-021']['unsecure_base_url_scheme'] ?? null) === parse_url($storefrontUrl, PHP_URL_SCHEME),
+    'IC-021 judged the storefront base URLs'
+);
+// IC-022: the caller turned storefront HTTPS on for the default website only.
+$check(
+    !in_array('HTTPS not enforced for the storefront', array_column($findings, 'title'), true),
+    'IC-022 read the storefront setting of the default website'
+);
+
 $probedUrl = $objectManager->get(CspProbeRunner::class)->probe()->probedUrl;
 $check(rtrim($probedUrl, '/') === $storefrontUrl, "the CSP probe targets the storefront ({$probedUrl})");
 

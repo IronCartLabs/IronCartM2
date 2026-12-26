@@ -730,7 +730,9 @@ jobs:
       - name: "Assert a custom admin URL never reaches the upload payload (#266)"
         # Stores the values "Use Custom Admin URL" saves for store 0, then
         # scans and builds the payload with the admin store current, as
-        # Magento cron does. Nothing is sent.
+        # Magento cron does. Nothing is sent. Also asserts that IC-021 and
+        # IC-022 judge the storefront there (#272); storefront HTTPS is on
+        # for the default website only.
         working-directory: module
         env:
           PHP_VERSION: ${{ matrix.php }}
@@ -742,7 +744,8 @@ jobs:
               ('stores', 0, 'web/secure/base_url', 'https://backoffice.example.net/'),
               ('stores', 0, 'web/unsecure/base_url', 'https://backoffice.example.net/'),
               ('stores', 0, 'web/secure/base_link_url', 'https://backoffice.example.net/'),
-              ('stores', 0, 'web/unsecure/base_link_url', 'https://backoffice.example.net/')"
+              ('stores', 0, 'web/unsecure/base_link_url', 'https://backoffice.example.net/'),
+              ('websites', 1, 'web/secure/use_in_frontend', '1')"
           docker compose -f tests/sandbox/docker-compose.yml exec -T magento bash -lc '
             set -euo pipefail
             cd /var/www/html
