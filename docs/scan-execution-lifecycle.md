@@ -162,7 +162,7 @@ forked lifecycles, intentional drift, no abstraction.
      |
      |  load scan_run row by id (drop message if missing -> abort)
      |
-     |  acquire drain lock (#155, republish + ack if held -> abort)
+     |  acquire drain lock (#155; wait up to 60s, then republish + ack -> abort)
      |
      v
   ScanRunConsumer::runScan()  (private, called from process())

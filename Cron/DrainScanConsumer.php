@@ -28,7 +28,10 @@
  *     Magento's consumer waits for a message forever by default
  *     (`Magento\Framework\MessageQueue\CallbackInvoker`).
  *   - The only long part of a tick is therefore the scan itself. It is
- *     not interrupted; {@see self::MAX_RUNTIME_SECONDS} only logs.
+ *     not interrupted; {@see self::MAX_RUNTIME_SECONDS} only logs. If
+ *     another process starts a scan in the moment between our lock check
+ *     and our message, the handler first waits for that scan, up to
+ *     {@see \IronCart\Scan\Model\ScanRunConsumer::LOCK_WAIT_SECONDS}.
  *   - Ticks do not overlap: Magento's cron runs one instance of a job at
  *     a time, and {@see \IronCart\Scan\Model\ScanRunConsumer::process()}
  *     takes {@see self::LOCK_NAME} around every scan, whichever process
