@@ -52,5 +52,14 @@
              method="execute">
             <schedule>* * * * *</schedule>
         </job>
+        <!--
+         / IronCartLabs/IronCartM2#254: daily Recon push. The handler
+         / returns at once until a Recon connection key is configured.
+        -->
+        <job name="ironcart_scan_recon_push"
+             instance="IronCart\Scan\Cron\ReconPush"
+             method="execute">
+            <schedule>20 4 * * *</schedule>
+        </job>
     </group>
 </config>
