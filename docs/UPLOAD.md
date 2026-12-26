@@ -5,6 +5,9 @@ Optional, opt-in hosted reporting. POSTs the scan output to
 collaborators on the same account) can view, share, and track scans
 through a hosted dashboard.
 
+**Uploading needs a [Recon](https://ironcart.dev/recon) subscription and an
+upload token.** Without a token, a scan only writes the local report.
+
 **Off by default.** A fresh `composer require ironcartlabs/magento-scan`
 install does not make any outbound calls; the scanner continues to run
 read-only checks until the operator explicitly enables uploads in admin
@@ -12,9 +15,8 @@ config and passes the `--upload` flag.
 
 ## Enabling
 
-1. Sign up at [ironcart.dev/scanner](https://ironcart.dev/scanner) — or
-   claim an existing anonymous scan — and copy your token from the
-   account dashboard.
+1. Get an upload token. Ironcart issues tokens to Recon subscribers on
+   request: ask through the [contact page](https://ironcart.dev/contact).
 2. In Magento admin: **Stores → Configuration → Ironcart → Scan → Scan Upload**.
 3. Toggle **Enable scan upload to ironcart.dev** to `Yes`.
 4. Paste your token into **ironcart.dev upload token** (stored encrypted

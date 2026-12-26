@@ -121,7 +121,7 @@ class ScanCommand extends Command
                 self::OPTION_UPLOAD,
                 null,
                 InputOption::VALUE_NONE,
-                (string) __('After the scan completes, upload the findings to ironcart.dev for hosted viewing. Requires Stores → Configuration → Ironcart → Scan Upload → Enable, plus a token. Off by default. Sends the findings with their evidence, the composer package list, the Magento version and edition, the module version, the store base URL and, if one is configured, the Pro license blob. Admin usernames and values derived from them are never sent. See docs/UPLOAD.md.')
+                (string) __('After the scan completes, upload the findings to ironcart.dev for hosted viewing. Requires Stores → Configuration → Ironcart → Scan Upload → Enable, plus an upload token, which Ironcart issues to Recon subscribers on request. Off by default. Sends the findings with their evidence, the composer package list, the Magento version and edition, the module version, the store base URL and, if one is configured, the Pro license blob. Admin usernames and values derived from them are never sent. See docs/UPLOAD.md.')
             )
             ->addOption(
                 self::OPTION_LICENSE,
