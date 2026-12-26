@@ -423,15 +423,100 @@ class ComposerCveCheckTest extends TestCase
         self::assertSame(['vendor/branch'], $findings[0]['evidence']['packages']);
     }
 
+    /**
+     * Advisories are listed by release version, so a branch matches the wrong ones.
+     *
+     * @dataProvider branchVersionProvider
+     */
+    public function testAPackageInstalledFromABranchIsLeftOutAndReported(string $version): void
+    {
+        $lockPath = $this->writeLock([
+            ['name' => 'vendor/pkg', 'version' => '1.0.0'],
+            ['name' => 'vendor/branch', 'version' => $version],
+        ]);
+        $proxy = new FakeCveProxyClient([['findings' => []]]);
+
+        $findings = $this->makeCheck($lockPath, $proxy, enabled: true)->run();
+
+        self::assertSame([['name' => 'vendor/pkg', 'version' => '1.0.0']], $proxy->calls[0]['payload']['packages']);
+        self::assertSame(['IC-061'], array_column($findings, 'id'));
+        self::assertSame('OSV cross-reference incomplete', $findings[0]['title']);
+        self::assertSame(1, $findings[0]['evidence']['packages_not_checked']);
+        self::assertSame(['vendor/branch'], $findings[0]['evidence']['packages']);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function branchVersionProvider(): array
+    {
+        return [
+            'default branch' => ['dev-main'],
+            'upper case' => ['DEV-main'],
+            'ticket branch' => ['dev-ABC-123.fix'],
+            'numeric branch' => ['2.x-dev'],
+            'longer numeric branch' => ['2.4.x-dev'],
+            'numeric branch with a v' => ['v3.x-dev'],
+        ];
+    }
+
+    public function testPreReleasesAndPatchReleasesAreLookedUp(): void
+    {
+        $versions = ['2.4.8-beta1', '1.0.0-RC1', '2.4.7-p1', '1.0.0-alpha.2', '1.0.0+build-7', '3.0.0-devel'];
+        $packages = [];
+        foreach ($versions as $i => $version) {
+            $packages[] = ['name' => 'vendor/pkg-' . $i, 'version' => $version];
+        }
+        $proxy = new FakeCveProxyClient([['findings' => []]]);
+
+        $findings = $this->makeCheck($this->writeLock($packages), $proxy, enabled: true)->run();
+
+        self::assertSame($packages, $proxy->calls[0]['payload']['packages']);
+        self::assertSame([], $findings);
+    }
+
     public function testNothingIsSentWhenNoVersionCanBeLookedUp(): void
     {
-        $lockPath = $this->writeLock([['name' => 'vendor/branch', 'version' => 'dev-feature/checkout']]);
+        $lockPath = $this->writeLock([
+            ['name' => 'vendor/branch', 'version' => 'dev-feature/checkout'],
+            ['name' => 'vendor/main', 'version' => 'dev-main'],
+            ['name' => 'vendor/numeric', 'version' => '2.4.x-dev'],
+        ]);
         $proxy = new FakeCveProxyClient([]);
 
         $findings = $this->makeCheck($lockPath, $proxy, enabled: true)->run();
 
         self::assertSame([], $proxy->calls);
+        self::assertCount(1, $findings);
         self::assertSame('IC-061', $findings[0]['id']);
+        self::assertSame(
+            ['vendor/branch', 'vendor/main', 'vendor/numeric'],
+            $findings[0]['evidence']['packages']
+        );
+    }
+
+    /**
+     * A row that counts packages instead of naming one is not an advisory,
+     * and it is not dropped silently either.
+     */
+    public function testARowAboutNoSinglePackageIsNotReportedAsAnAdvisory(): void
+    {
+        $lockPath = $this->writeLock([['name' => 'vendor/pkg', 'version' => '1.0.0']]);
+        $proxy = new FakeCveProxyClient([['findings' => [[
+            'package' => '2 packages installed from a branch',
+            'version' => 'branch',
+            'advisory_id' => 'NOT-CHECKED',
+            'severity' => 'info',
+            'summary' => 'Not checked for known advisories.',
+            'cvss_score' => null,
+            'remediation_url' => 'https://ironcart.dev/docs/checks/IC-060',
+        ]]]]);
+
+        $findings = $this->makeCheck($lockPath, $proxy, enabled: true)->run();
+
+        self::assertSame(['IC-061'], array_column($findings, 'id'));
+        self::assertSame('incomplete', $findings[0]['evidence']['status']);
+        self::assertSame(1, $findings[0]['evidence']['unreadable_answers']);
     }
 
     public function testACompleteAnswerWithoutAdvisoriesGivesNoFinding(): void
