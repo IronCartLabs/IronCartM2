@@ -13,11 +13,13 @@
 #      to env.php, and the module still reads them.
 #   2. A store that already has them in config.php keeps working after
 #      setup:upgrade, config import included.
-#   3. config:set --lock-env wins over the value in config.php.
-#   4. A new dump removes them from config.php, and this server still reads
-#      the same values.
-#   5. Another server that gets the new config.php reads the values in its
+#   3. The steps in docs/UPLOAD.md remove them from config.php without
+#      losing them: config:set --lock-env, then a new dump.
+#   4. Another server that gets the new config.php reads the values in its
 #      own database.
+#   5. Without the first step a dump loses values that only config.php had.
+#      Magento rewrites config.php before it collects the values for env.php.
+#      The docs warn about this; if it stops being true, change them.
 #
 # Copyright (c) Ironcart (https://ironcart.dev). Licensed under MIT.
 
@@ -25,6 +27,7 @@ set -euo pipefail
 
 COMPOSE=(docker compose -f tests/sandbox/docker-compose.yml)
 BACKUP=/tmp/config-dump-backup
+DUMP='bin/magento app:config:dump | { grep IRONCART_SCAN || true; }'
 
 fail() {
     echo "::error::config-dump-integration: $1"
@@ -48,19 +51,27 @@ set_secrets() { # name that marks the source of the value, config:set options
     "
 }
 
+delete_secrets() {
+    query "DELETE FROM core_config_data WHERE path IN (
+        'ironcart_scan/upload/token', 'ironcart_scan/license/blob', 'ironcart_scan/recon/connection_key')"
+}
+
 # Forgets which config files were imported, as on a server that has just
 # received new ones.
 forget_import() {
     query "DELETE FROM flag WHERE flag_code IN ('config_hash', 'system_config_snapshot')"
 }
 
-expect() { # in config.php, in env.php, source of the value
+expect() { # in config.php, in env.php, source of the value or "nothing"
     inside 'bin/magento cache:flush > /dev/null'
-    local actual wanted
+    local actual wanted token="$3-token" licence="$3-licence" key="$3-secret-not-a-real-key-0123456789"
+    if [ "$3" = nothing ]; then
+        token='' licence='' key=''
+    fi
     actual="$(inside 'php app/code/IronCart/Scan/tests/sandbox/config-dump-probe.php /var/www/html')"
-    wanted="ironcart_scan/upload/token config.php=$1 env.php=$2 value=$3-token
-ironcart_scan/license/blob config.php=$1 env.php=$2 value=$3-licence
-ironcart_scan/recon/connection_key config.php=$1 env.php=$2 value=$3-secret-not-a-real-key-0123456789"
+    wanted="ironcart_scan/upload/token config.php=$1 env.php=$2 value=${token}
+ironcart_scan/license/blob config.php=$1 env.php=$2 value=${licence}
+ironcart_scan/recon/connection_key config.php=$1 env.php=$2 value=${key}"
     echo "${actual}"
     [ "${actual}" = "${wanted}" ] || fail "expected:
 ${wanted}"
@@ -70,7 +81,7 @@ inside "mkdir -p ${BACKUP}; cp -p app/etc/config.php app/etc/env.php ${BACKUP}/"
 
 echo "=== 1. dump with all three set"
 set_secrets database
-inside 'bin/magento app:config:dump | grep IRONCART_SCAN'
+inside "${DUMP}"
 expect no yes database
 
 echo "=== 2. upgrade with the values already in config.php"
@@ -80,32 +91,33 @@ set_secrets file --lock-config
 expect yes no file
 forget_import
 inside 'bin/magento setup:upgrade --keep-generated > /tmp/upgrade.log 2>&1 || { cat /tmp/upgrade.log; exit 1; }
-    grep -A3 -i "import" /tmp/upgrade.log
+    grep "System config was processed" /tmp/upgrade.log
     bin/magento app:config:status'
 expect yes no file
 
-echo "=== 3. a value locked in env.php wins"
-inside "cp -p app/etc/env.php ${BACKUP}/env-before-lock"
+echo "=== 3. remove them: lock the values in env.php, then dump"
+inside "cp -p app/etc/config.php ${BACKUP}/config-with-secrets.php"
 set_secrets env --lock-env
 expect yes yes env
-inside "cp -p ${BACKUP}/env-before-lock app/etc/env.php"
-forget_import
-inside 'bin/magento app:config:import -n'
+inside "${DUMP}"
+expect no yes env
 
-echo "=== 4. dump again"
-inside 'bin/magento app:config:dump | grep IRONCART_SCAN'
-expect no yes file
-
-echo "=== 5. another server gets the new config.php"
+echo "=== 4. another server gets the new config.php"
 inside "cp -p ${BACKUP}/env.php app/etc/env.php"
 forget_import
 inside 'bin/magento app:config:import -n'
 expect no no database
 
+echo "=== 5. dump without locking first, and nothing in the database"
+inside "cp -p ${BACKUP}/config-with-secrets.php app/etc/config.php"
+delete_secrets
+expect yes no file
+inside "${DUMP}"
+expect no no nothing
+
 echo "=== clean up"
 inside "cp -p ${BACKUP}/config.php ${BACKUP}/env.php app/etc/; rm -rf ${BACKUP}"
 forget_import
-query "DELETE FROM core_config_data WHERE path IN (
-    'ironcart_scan/upload/token', 'ironcart_scan/license/blob', 'ironcart_scan/recon/connection_key')"
+delete_secrets
 inside 'bin/magento cache:flush > /dev/null; bin/magento app:config:status'
 echo "OK: app:config:dump leaves the module's secrets out of config.php"
