@@ -95,10 +95,11 @@ class ComposerCveCheck implements CheckInterface
     private const MODULE_NAME = 'IronCart_Scan';
 
     /**
-     * Versions the proxy accepts. One it does not accept, such as the
-     * branch install `dev-feature/x`, makes it refuse the whole request.
+     * Versions that can be looked up. Advisories are listed by release
+     * version, so a package installed from a branch (`dev-main`,
+     * `dev-feature/x`, `2.4.x-dev`) would match the wrong ones.
      */
-    private const VERSION_PATTERN = '/^[A-Za-z0-9._+-]{1,64}$/D';
+    private const VERSION_PATTERN = '/^(?!dev-)(?!.*-dev$)[A-Za-z0-9._+-]{1,64}$/Di';
 
     private const ADVISORY_ID_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/D';
 
