@@ -20,7 +20,9 @@ final class PrivateNetworkDestinationCheckTest extends TestCase
 {
     public function testModuleAbsentReturnsNoFindings(): void
     {
-        $check = new PrivateNetworkDestinationCheck(new WebhookSubscriptionReader());
+        $check = new PrivateNetworkDestinationCheck(
+            new WebhookSubscriptionReader(WebhookSubscriptionReaderTest::moduleList(false))
+        );
         self::assertSame([], $check->run());
     }
 
@@ -174,9 +176,27 @@ final class PrivateNetworkDestinationCheckTest extends TestCase
         );
     }
 
+    public function testModuleEnabledButUnreadableIsReportedAsNotChecked(): void
+    {
+        // Webhooks module enabled, subscription collection class missing:
+        // the check must say it did not run instead of passing silently.
+        $check = new PrivateNetworkDestinationCheck(
+            new WebhookSubscriptionReader(WebhookSubscriptionReaderTest::moduleList(true))
+        );
+
+        $findings = $check->run();
+
+        self::assertCount(1, $findings);
+        self::assertSame('IC-093', $findings[0]['id']);
+        self::assertSame(Severity::INFO, $findings[0]['severity']);
+        self::assertSame('subscriptions_unreadable', $findings[0]['evidence']['status']);
+        self::assertSame('https://ironcart.dev/docs/checks/IC-093', $findings[0]['remediation_url']);
+    }
+
     private function readerWith(array $subscriptions): WebhookSubscriptionReader
     {
         return new WebhookSubscriptionReader(
+            WebhookSubscriptionReaderTest::moduleList(true),
             WebhookSubscriptionReaderTest::makeFactory($subscriptions)
         );
     }
