@@ -1810,40 +1810,6 @@ jobs:
           print('scan.json OK:', json.dumps(data['summary']))
           PY
 
-      - name: "TEMPORARY proof for IC-005 (#300)"
-        working-directory: module
-        env:
-          PHP_VERSION: ${{ matrix.php }}
-          MAGENTO_SRC_HOST: ${{ github.workspace }}/.magento
-        run: |
-          set -euo pipefail
-          case "${{ matrix.magento }}" in
-            2.4.7*) P=247p10; H=f761f7fb23caddebbac41969067950191f1d975ed4c099c6dd4ac9cc6e8ff634 ;;
-            2.4.8*) P=248p5; H=f761f7fb23caddebbac41969067950191f1d975ed4c099c6dd4ac9cc6e8ff634 ;;
-            2.4.9*) P=249; H=292c6579eb3d87e5ad69d2508856d247dd386510ba735a5d3477ab5f188d103f ;;
-          esac
-          show() {
-            python3 - "$1" "$2" <<'PY'
-          import json, sys
-          found = [f for f in json.load(open(sys.argv[1]))['findings'] if f['id'] == 'IC-005']
-          print('IC-005', sys.argv[2], json.dumps(found, sort_keys=True))
-          want = ['critical'] if sys.argv[2] == 'before' else []
-          assert [f['severity'] for f in found] == want
-          PY
-          }
-          show scan.json before
-          curl -fsSL "https://repo.magento.com/patch/$P-2026-08-001-CE.diff" -o /tmp/aug.diff
-          echo "$H  /tmp/aug.diff" | sha256sum -c -
-          docker compose -f tests/sandbox/docker-compose.yml cp /tmp/aug.diff magento:/tmp/aug.diff
-          docker compose -f tests/sandbox/docker-compose.yml exec -T magento bash -lc '
-            set -euo pipefail
-            cd /var/www/html
-            git apply --verbose --include="vendor/magento/module-customer/*" /tmp/aug.diff
-            bin/magento ironcart:scan --format=json > /tmp/scan2.json
-          '
-          docker compose -f tests/sandbox/docker-compose.yml cp magento:/tmp/scan2.json ./scan2.json
-          show scan2.json after
-
       - name: "Assert the cURL clients read the response (#273)"
         # Real transfers from the shipped clients to a local HTTPS stub
         # that stands in for ironcart.dev inside the container. Nothing
