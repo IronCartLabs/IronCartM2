@@ -8,9 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [1.7.0] - [PENDING: release date]
 
-This release corrects many checks that read the wrong setting, adds a check for
-CVE-2026-48356, and makes Continuous Monitoring run on its schedule for the
-first time. **Your report will look different after the upgrade.** Read the
+This release corrects many checks that read the wrong setting, adds checks for
+CVE-2026-48356 and CVE-2026-71362, and makes Continuous Monitoring run on its
+schedule for the first time. **Your report will look different after the upgrade.** Read the
 notes below first.
 
 ### Before you upgrade
@@ -18,6 +18,7 @@ notes below first.
 - **Continuous Monitoring starts working.** No earlier release ever ran the scheduled scan, although the setting could be switched on. If **Continuous Monitoring** and **Scan Upload** are both on and an upload token is set, the store starts uploading its scan to ironcart.dev on the configured schedule (default 03:00 daily) after this upgrade. If you do not want that, set **Stores > Configuration > Ironcart > Scan > Continuous Monitoring** to **No** before you upgrade. With Continuous Monitoring on and Scan Upload off, the scan runs, nothing is sent, and a warning is logged.
 - **New findings to expect:**
   - `IC-004` CRITICAL if Adobe's July 2026 patch for CVE-2026-48356 is missing. Patched stores on 2.4.8 and earlier get an INFO finding instead of silence. The entry below explains why.
+  - `IC-005` CRITICAL if Adobe's August 2026 patch for CVE-2026-71362 is missing. **[PENDING #301: check against the merged code]**
   - `IC-001` HIGH or CRITICAL on 2.4.4, 2.4.5 and 2.4.6 stores that are behind on security releases and were shown as current.
   - `IC-002` for five Adobe Composer packages fixed in APSB26-237.
   - `IC-024` MEDIUM if the Magento profiler was left on in production mode.
@@ -26,10 +27,70 @@ notes below first.
   - INFO findings that say "not checked" where a check used to stay silent or guess: `IC-010`, `IC-012`, `IC-013`, `IC-922`, `IC-923`, and `IC-090` to `IC-093`.
 - **Findings that should clear, because they were wrong:** `IC-010` on stores with a custom admin path in `env.php`, `IC-012` for admins who have 2FA set up, `IC-013` for admins who changed their password in the last 180 days, `IC-021` on stores that use HTTPS everywhere, `IC-921` on stores that switched introspection off in `env.php`, and `IC-922` on stores that keep Magento's limits.
 - **If you process the JSON report:** `schema_version` is still `v0`, but titles or evidence fields changed for `IC-010`, `IC-071`, `IC-073` and `IC-922`, and `IC-061` has a second title, "OSV cross-reference incomplete". Uploaded reports no longer contain usernames, username hashes or login IP prefixes.
-- **The live CVE lookup and the upload report link did not work in v1.3.0 to v1.6.3.** With the lookup on (it is off by default), the package list was sent but the answer was never read, so advisories were missing from the report. After the upgrade a store on an old Magento release can see well over a hundred new `IC-060` findings. An upload with more than 500 findings in total is refused, with a message.
+- **The live CVE lookup and the upload report link did not work in v1.3.0 to v1.6.3.** With the lookup on (it is off by default), the package list was sent but the answer was never read, so advisories were missing from the report. After the upgrade a store on an old Magento release can see well over a hundred new `IC-060` findings. A stock 2.4.8 or 2.4.9 store also gets one INFO `IC-061` finding on every scan, because Magento itself includes two packages that cannot be looked up. An upload with more than 500 findings in total is refused, with a message.
 - **Using both command-line and scheduled uploads can give two store entries.** ironcart.dev identifies a store by its base URL. A command-line upload with `MAGE_RUN_CODE` set to another store sends that store's URL, while a scheduled upload sends the default store view's URL. To keep one entry, run the command-line upload without `MAGE_RUN_CODE`.
 - **The new Recon connection cannot be used yet.** This release contains the sender, but connection keys cannot be created on ironcart.dev yet. Until a key is entered, the sender collects and sends nothing.
-- **Run `bin/magento setup:upgrade` right after the Composer update**, as for every release. Until then Magento answers requests with "Please upgrade your database". This release changes no database tables.
+- **Back up the files and the database, then run all of these commands in one go.**
+
+  Default mode:
+
+  ```
+  composer require ironcartlabs/magento-scan:^1.7.0
+  bin/magento setup:upgrade
+  bin/magento cache:flush
+  ```
+
+  Production mode (list your own locales instead of `en_US`):
+
+  ```
+  bin/magento maintenance:enable
+  composer require ironcartlabs/magento-scan:^1.7.0
+  bin/magento setup:upgrade
+  bin/magento setup:di:compile
+  bin/magento setup:static-content:deploy en_US
+  bin/magento cache:flush
+  bin/magento maintenance:disable
+  ```
+
+  If the cache is flushed before `setup:upgrade` has run, every page shows a general error page (HTTP 500). The reason, "Please upgrade your database", is only in `var/report` and the logs. In production mode, pages also fail until the static files are deployed.
+- **Database:** `setup:upgrade` changes the comments of two columns in the module's tables. No columns or data change.
+
+### Going back to 1.6.3
+
+If the store has no new orders or customers since the update, you can restore the backup you made before it. If Magento's cache is in Redis or Valkey, also flush it as in step 3.
+
+Otherwise, follow these steps in order. Settings and scan history are kept.
+
+1. Stop Magento's cron and wait until no `cron:run` process is left. In production mode, also run `bin/magento maintenance:enable`.
+2. Install 1.6.3:
+
+   ```
+   composer require ironcartlabs/magento-scan:1.6.3
+   ```
+
+3. **Only if Magento's cache is in Redis or Valkey:** flush that database directly. `bin/magento cache:flush` can fail at this point. The values are in `app/etc/env.php` under `cache` > `frontend` > `default` > `backend_options`. If your sessions use the same database number, this logs everyone out.
+
+   ```
+   redis-cli -h <server> -p <port> -n <database> flushdb
+   ```
+
+   With Valkey, use `valkey-cli` with the same options.
+4. Run the setup commands. Leave out the middle two in default mode.
+
+   ```
+   bin/magento setup:upgrade
+   bin/magento setup:di:compile
+   bin/magento setup:static-content:deploy en_US
+   bin/magento cache:flush
+   ```
+
+5. Delete the module's leftover cron jobs. If you skip this, one of them can keep a `cron:run` process running forever. Add your table prefix if you use one.
+
+   ```
+   DELETE FROM cron_schedule WHERE job_code LIKE 'ironcart_scan%';
+   ```
+
+6. In production mode, run `bin/magento maintenance:disable`. Start cron again.
 
 ### Added
 
@@ -52,6 +113,7 @@ notes below first.
   - **No finding** on patched 2.4.9 stores.
 
   The check does not test the upload endpoint or look for uploaded files.
+- **IC-005: missing Adobe August 2026 patch for CVE-2026-71362 (APSB26-92)** ([#300](https://github.com/IronCartLabs/IronCartM2/issues/300)). CVE-2026-71362 needs no login, is rated CVSS 9.1, and is on CISA's list of exploited vulnerabilities. Adobe fixes it only with isolated patch files, which do not change the Composer version, so IC-001 and IC-002 cannot see it. The new check reads one core file the patch changes. It reports CRITICAL if the patch is missing, INFO if it cannot tell, and nothing if the patch is applied. On 2.4.4-p18 it reports INFO instead of CRITICAL, because Adobe's patch file for that version is not public. **[PENDING #301: check against the merged code]**
 - **IC-002 reports the five Composer packages fixed in APSB26-237** ([#256](https://github.com/IronCartLabs/IronCartM2/issues/256)): `magento/services-id`, `magento/services-connector`, `magento/graph-ql-bff`, `magento/module-saas-common` and `adobe-commerce/module-commerce-aco-exporter`. OSV had no advisory for them when this was written, so the entries come from the Adobe bulletin. Adobe rates the three CVEs medium, and they are exploitable only when "Add Secret Key to URLs" is set to No (the default is Yes).
 
 ### Fixed
@@ -62,7 +124,8 @@ notes below first.
 
   Because this code did not run in those releases, the answer is now checked more strictly:
   - Package name and version come from your `composer.lock`, not from the answer. Advisory IDs, scores and links that do not have the expected form are not used, and advisory text is cut to one line of 500 characters without control characters.
-  - Advisories the module cannot read, and packages installed from a branch name the endpoint does not accept (such as `dev-feature/x`), add an `IC-061` finding "OSV cross-reference incomplete". It names up to 20 of those packages in the local report; an uploaded finding holds only their number. One such branch name used to make the endpoint refuse the whole request.
+  - Packages installed from a branch (`dev-main`, `2.4.x-dev`, `dev-feature/x`) are left out of the lookup, because advisories are listed by release version ([#295](https://github.com/IronCartLabs/IronCartM2/issues/295)). They, and advisories the module cannot read, add an `IC-061` finding "OSV cross-reference incomplete". It names up to 20 of those packages in the local report; an uploaded finding holds only their number.
+  - That finding is only INFO when branch packages are all that is missing, and LOW otherwise. Magento's own `composer.lock` for 2.4.8 and 2.4.9 has two, `pdepend/pdepend` and `phpmd/phpmd`, so a stock store with the lookup on gets it on every scan.
   - The report link and the upgrade link are shown only if they are `https://` URLs on the host the upload went to. An upload the server accepted is not sent again when its answer is too large.
 - **IC-001 patch catalogue refreshed for the 2.4.4, 2.4.5 and 2.4.6 lines** ([#220](https://github.com/IronCartLabs/IronCartM2/issues/220)). The catalogue stopped at `2.4.4-p12`, `2.4.5-p11` and `2.4.6-p10`, so a store on any of those read as current (INFO) although each line has had five or six security releases since. `MagentoPatchCatalog::RELEASES` adds `2.4.4-p13` – `2.4.4-p18`, `2.4.5-p12` – `2.4.5-p17` and `2.4.6-p11` – `2.4.6-p15`, with dates from Adobe's [Released versions](https://experienceleague.adobe.com/en/docs/commerce-operations/release/versions) page. It also corrects 30 existing dates on these lines (`2.4.4-p3` onward, `2.4.5-p2` onward, `2.4.6-p1` onward). Each was earlier than Adobe's date, usually by one release cycle. For example, `2.4.6-p10` was listed as 2025-02-11 but shipped 2025-04-08. Effects:
   - `2.4.6-p10` now grades CRITICAL, 399 days behind `2.4.6-p15`;
@@ -85,6 +148,7 @@ notes below first.
 - **A scan waiting for another scan no longer floods the message queue** ([#270](https://github.com/IronCartLabs/IronCartM2/issues/270)). When two **Run Scan Now** scans overlapped, the waiting one could be put back on the queue up to 10,000 times, adding rows to Magento's queue tables and lines to its logs. It now waits for the running scan, and goes back on the queue at most about once a minute.
 - **Uploads reported module version 1.2.0 at every release** ([#243](https://github.com/IronCartLabs/IronCartM2/issues/243)). The payload `source`, `store.module_version` and the User-Agent came from a literal in `etc/di.xml`. They now carry the installed version from `etc/module.xml`. Every upload from 1.2.0 to 1.6.3 was sent labelled 1.2.0.
 - **Cron no longer logs "cron upload succeeded" when Scan Upload is off** ([#243](https://github.com/IronCartLabs/IronCartM2/issues/243)). It logs a warning that the scan ran and nothing was sent, and does not add the Pro upgrade notice in that case.
+- **`bin/magento setup:db:status` is clean after `setup:upgrade`** ([#298](https://github.com/IronCartLabs/IronCartM2/issues/298)). In every earlier release it always asked for another `setup:upgrade`, because two column comments contained a backslash that MySQL drops.
 - **IC-010** no longer reports the default `/admin` frontname for stores whose frontname is set in `app/etc/env.php` (`backend/frontName`) ([#240](https://github.com/IronCartLabs/IronCartM2/issues/240)). Expect HIGH findings to become INFO on those stores. **Evidence change:** `evidence.frontname` is present only when the frontname is the default `admin`, and `source` says where the frontname was read from. A customised admin path is no longer recorded in the report or uploaded; earlier releases wrote it to the report and sent it in uploads for stores that use a custom admin path (`admin/url/custom_path`).
 - **IC-012** reads 2FA enrolment from `Magento_TwoFactorAuth` instead of two `admin_user` columns that do not exist ([#240](https://github.com/IronCartLabs/IronCartM2/issues/240)). Previously every active admin was reported as unenrolled. Expect CRITICAL and HIGH findings to clear for enrolled admins, and an INFO "not checked" finding where the module is disabled. If no 2FA provider is required in the store's configuration, every admin still counts as unenrolled.
 - **IC-013** reads the last password change from `admin_passwords.last_updated` instead of a column that does not exist ([#240](https://github.com/IronCartLabs/IronCartM2/issues/240)). Previously it flagged any admin account older than 180 days. Expect findings to clear for accounts whose password was changed within 180 days.
@@ -118,8 +182,12 @@ notes below first.
 ```
 composer require ironcartlabs/magento-scan:^1.7.0
 bin/magento setup:upgrade
-bin/magento setup:di:compile && bin/magento cache:flush
+bin/magento setup:di:compile                    # production mode only
+bin/magento setup:static-content:deploy en_US   # production mode only; list your own locales
+bin/magento cache:flush
 ```
+
+Updating a live store from an earlier version? Follow "Before you upgrade" above.
 
 ## [1.6.3] - 2026-11-16
 
