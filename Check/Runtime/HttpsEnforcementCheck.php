@@ -16,7 +16,6 @@ declare(strict_types=1);
 namespace IronCart\Scan\Check\Runtime;
 
 use IronCart\Scan\Check\CheckInterface;
-use IronCart\Scan\Check\Support\StorefrontStore;
 use IronCart\Scan\Report\Severity;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Store\Model\ScopeInterface;
@@ -37,8 +36,7 @@ class HttpsEnforcementCheck implements CheckInterface
     private const CONFIG_ADMIN = 'web/secure/use_in_adminhtml';
 
     public function __construct(
-        private readonly ScopeConfigInterface $scopeConfig,
-        private readonly StorefrontStore $storefrontStore
+        private readonly ScopeConfigInterface $scopeConfig
     ) {
     }
 
@@ -47,12 +45,9 @@ class HttpsEnforcementCheck implements CheckInterface
      */
     public function run(): array
     {
-        // Not the current store: that is the admin store in a scheduled scan
-        // (#272). The admin setting below exists at default scope only.
         $frontend = $this->scopeConfig->isSetFlag(
             self::CONFIG_FRONTEND,
-            ScopeInterface::SCOPE_STORE,
-            $this->storefrontStore->get()->getId()
+            ScopeInterface::SCOPE_STORE
         );
         $admin = $this->scopeConfig->isSetFlag(
             self::CONFIG_ADMIN,
