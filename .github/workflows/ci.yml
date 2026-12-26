@@ -1708,6 +1708,14 @@ jobs:
             bin/magento setup:upgrade
           '
 
+      - name: "TEMPORARY: prove IC-922 on a real Magento (#282)"
+        working-directory: module
+        timeout-minutes: 8
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+          MAGENTO_SRC_HOST: ${{ github.workspace }}/.magento
+        run: bash tests/sandbox/tmp-ic922-proof.sh
+
       - name: "Assert the Recon sender against a local HTTPS stub (#254)"
         # Dry run, signed push, refusals and cron job on a real Magento.
         # Everything goes to a stub inside the container; nothing is sent
