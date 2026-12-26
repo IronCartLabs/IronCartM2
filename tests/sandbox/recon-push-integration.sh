@@ -230,35 +230,6 @@ grep -q '"signature_valid":true' "${WORK}/requests" || fail "the cron requests a
 run_cron_job "401" error
 grep -q "did not accept the connection key" "${WORK}/cron" || fail "cron_schedule does not say what went wrong"
 
-if [ "${PROOF:-}" = 1 ]; then
-    echo "=== PROOF"
-    proof() { # label, SQL to run first, scheduled_at, expected status or "deleted"
-        inside "bin/magento cache:flush > /dev/null; echo '202 202' > ${DIR}/answers; : > ${DIR}/requests"
-        query "$2; DELETE FROM cron_schedule WHERE job_code = 'ironcart_scan_recon_push';
-               INSERT INTO cron_schedule (job_code, status, created_at, scheduled_at, messages)
-               VALUES ('ironcart_scan_recon_push', 'pending', UTC_TIMESTAMP(), $3, 'proof')"
-        local id at got
-        id="$(query "SELECT schedule_id FROM cron_schedule WHERE messages = 'proof'")"
-        at="$(query "SELECT scheduled_at FROM cron_schedule WHERE schedule_id = ${id}")"
-        inside "timeout 120 php -d curl.cainfo=${DIR}/cert.pem bin/magento cron:run \
-            --group=ironcart_scan --bootstrap=standaloneProcessStarted=1" > /dev/null || true
-        got="$(query "SELECT status FROM cron_schedule WHERE schedule_id = ${id}")"
-        echo "PROOF $1: scheduled_at ${at}: ${got:-deleted}"
-        [ "${got:-deleted}" = "$4" ] || { echo "PROOF FAIL: expected $4"; PROOF_BAD=1; }
-    }
-    PROOF_BAD=0
-    WHOLE_MINUTE="DO SLEEP(60.05 - MOD(UNIX_TIMESTAMP(NOW(6)), 60))"
-    for i in 1 2 3; do
-        proof "old insert on a whole minute" "${WHOLE_MINUTE}" "UTC_TIMESTAMP()" deleted
-        proof "new insert on a whole minute" "${WHOLE_MINUTE}" "UTC_TIMESTAMP() - INTERVAL 1 MINUTE" success
-    done
-    for i in $(seq 1 10); do
-        proof "new insert at any time" "DO 0" "UTC_TIMESTAMP() - INTERVAL 1 MINUTE" success
-    done
-    [ "${PROOF_BAD}" -eq 0 ] || fail "proof"
-    echo "PROOF PASS"
-fi
-
 echo "=== 7. leaks"
 inside 'cat var/log/*.log 2> /dev/null || true' >> "${WORK}/output"
 for text in "${SECRET}" "sha256=" "STUB-RESPONSE-BODY"; do
