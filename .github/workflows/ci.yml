@@ -657,6 +657,17 @@ jobs:
             bin/magento setup:upgrade
           '
 
+      - name: "Assert the Recon sender against a local HTTPS stub (#254)"
+        # Dry run, signed push, refusals and cron job on a real Magento.
+        # Everything goes to a stub inside the container; nothing is sent
+        # to ironcart.dev.
+        working-directory: module
+        timeout-minutes: 10
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+          MAGENTO_SRC_HOST: ${{ github.workspace }}/.magento
+        run: bash tests/sandbox/recon-push-integration.sh
+
       - name: Run ironcart:scan and assert exit 0 + valid JSON
         working-directory: module
         env:
@@ -1657,6 +1668,17 @@ jobs:
             bin/magento module:enable IronCart_Scan
             bin/magento setup:upgrade
           '
+
+      - name: "Assert the Recon sender against a local HTTPS stub (#254)"
+        # Dry run, signed push, refusals and cron job on a real Magento.
+        # Everything goes to a stub inside the container; nothing is sent
+        # to ironcart.dev.
+        working-directory: module
+        timeout-minutes: 10
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+          MAGENTO_SRC_HOST: ${{ github.workspace }}/.magento
+        run: bash tests/sandbox/recon-push-integration.sh
 
       - name: Run ironcart:scan and assert exit 0 + valid JSON
         working-directory: module

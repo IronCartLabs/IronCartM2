@@ -247,6 +247,77 @@
                     ]]></comment>
                 </field>
             </group>
+            <group id="recon"
+                   translate="label comment"
+                   sortOrder="50"
+                   showInDefault="1"
+                   showInWebsite="0"
+                   showInStore="0">
+                <label>Recon Connection</label>
+                <comment><![CDATA[
+                    Optional: send this store's Composer package list to
+                    Recon on ironcart.dev once a day. Off until a connection
+                    key is entered below. Outbound only; ironcart.dev never
+                    connects to your store.<br/> <br/> <strong>What gets
+                    sent:</strong> package names and versions, the Magento
+                    version and edition, this module's version, and the
+                    https base URLs of your websites.<br/> <strong>What is
+                    never sent:</strong> admin accounts, customer or order
+                    data, and secrets. <code>bin/magento ironcart:recon:push
+                    --dry-run</code> prints exactly what would be sent.
+                ]]></comment>
+
+                <field id="connection_key"
+                       translate="label comment"
+                       type="obscure"
+                       sortOrder="10"
+                       showInDefault="1"
+                       showInWebsite="0"
+                       showInStore="0">
+                    <label>Connection key</label>
+                    <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                    <comment><![CDATA[
+                        Starts with <code>icr1.</code>. Generate it for
+                        this store in Recon on ironcart.dev. Entering a
+                        key turns the daily push on; clearing it turns
+                        the push off. Stored encrypted. The environment
+                        variable
+                        <code>IRONCART_RECON_CONNECTION_KEY</code> takes
+                        precedence.
+                    ]]></comment>
+                </field>
+
+                <field id="endpoint"
+                       translate="label comment"
+                       type="text"
+                       sortOrder="20"
+                       showInDefault="1"
+                       showInWebsite="0"
+                       showInStore="0" canRestore="1">
+                    <label>Endpoint URL (advanced — leave blank)</label>
+                    <comment><![CDATA[
+                        Leave blank to use
+                        <code>https://ironcart.dev/api/magento-recon/events</code>.
+                        HTTPS only, and the host must match the Allowed
+                        host field below.
+                    ]]></comment>
+                </field>
+
+                <field id="allowed_host"
+                       translate="label comment"
+                       type="text"
+                       sortOrder="30"
+                       showInDefault="1"
+                       showInWebsite="0"
+                       showInStore="0" canRestore="1">
+                    <label>Allowed host (advanced — leave blank)</label>
+                    <comment><![CDATA[
+                        Leave blank to use <code>ironcart.dev</code>.
+                        The Recon sender refuses to connect to any other
+                        host.
+                    ]]></comment>
+                </field>
+            </group>
         </section>
     </system>
 </config>
