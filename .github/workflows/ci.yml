@@ -60,6 +60,39 @@ env:
         "reason": "IronCartM2#252: jwt-framework 3.x is EOL, Magento 2.4.7/2.4.8 pin it. DoS only; throwaway CI sandbox."
       }
     }
+  # Same mechanism and limits as above, for Magento 2.4.9 cells only
+  # (#259). 2.4.9 GA, the only 2.4.9 release, requires predis/predis
+  # ^2.0. 2.4.1 is the last 2.x release and all three advisories cover
+  # it; the fixes are in 3.7.1 and 3.8.2 only:
+  #   PKSA-9dc3-9gw5-3ypy  GHSA-wq5p-q267-q2qv, low, affects <3.8.2.
+  #     Needs an attacker-controlled prefix, connections, commands or
+  #     crc16 client option. Magento sets none of them.
+  #   PKSA-hqv4-17sz-1xjt  GHSA-694h-p8j6-pw4j, medium, affects <3.8.2.
+  #     Needs TLS plus cluster or master/slave discovery. The sandbox
+  #     has one plain-TCP Valkey node, no password.
+  #   PKSA-b567-hr8h-6y87  GHSA-8hxw-46gv-qcm9, low, affects
+  #     >=0.7.2,<=3.7.0. Needs a Client::monitor() consumer.
+  # Magento also uses predis only when phpredis is absent, and the
+  # pinned sandbox image enables phpredis.
+  #
+  # Remove when a 2.4.9 patch accepts predis ^3 (2.4-develop already
+  # requires ^3.5) or a fixed 2.x ships, and bump the cells to it.
+  # Do not add IDs here without agent:security review.
+  SANDBOX_PREDIS2_ADVISORY_IGNORES: |
+    {
+      "PKSA-9dc3-9gw5-3ypy": {
+        "apply": "block",
+        "reason": "IronCartM2#259: Magento 2.4.9 requires predis ^2.0, no fixed 2.x. Option not set by Magento; throwaway CI sandbox."
+      },
+      "PKSA-hqv4-17sz-1xjt": {
+        "apply": "block",
+        "reason": "IronCartM2#259: Magento 2.4.9 requires predis ^2.0, no fixed 2.x. No TLS or cluster; throwaway CI sandbox."
+      },
+      "PKSA-b567-hr8h-6y87": {
+        "apply": "block",
+        "reason": "IronCartM2#259: Magento 2.4.9 requires predis ^2.0, no fixed 2.x. MONITOR not used; throwaway CI sandbox."
+      }
+    }
 
 jobs:
   i18n:
@@ -1410,6 +1443,9 @@ jobs:
         #     fully covered by two advisories since 2026-11-29. IDs,
         #     scope and removal condition are documented once, on
         #     SANDBOX_JWT3_ADVISORY_IGNORES at the top of this file.
+        #   - 2.4.9 needs three scoped ignores (#259): it requires
+        #     predis/predis ^2.0, fully covered by three advisories.
+        #     Documented on SANDBOX_PREDIS2_ADVISORY_IGNORES, same place.
         #   - 2.4.8-p2 / -p3 match the highest 2.4.8 patches known
         #     clean on the runner PHP at PR time; staying at -p2 (in
         #     parallel with the default `integration` cell) keeps the
@@ -1540,8 +1576,16 @@ jobs:
               2.4.7*|2.4.8*)
                 # #252 — see SANDBOX_JWT3_ADVISORY_IGNORES at the top of
                 # this file. 2.4.7 requires jwt-framework ^3.1 and 2.4.8
-                # ^3.4; the 2.4.9 cells (^4.0) get no ignore.
+                # ^3.4; the 2.4.9 cells (^4.0) do not need these two.
                 jq --argjson add "${SANDBOX_JWT3_ADVISORY_IGNORES}" \
+                  '.config.audit.ignore = ((.config.audit.ignore // {}) + $add)' \
+                  composer.json > composer.json.tmp
+                mv composer.json.tmp composer.json
+                ;;
+              2.4.9*)
+                # #259 — see SANDBOX_PREDIS2_ADVISORY_IGNORES at the top
+                # of this file.
+                jq --argjson add "${SANDBOX_PREDIS2_ADVISORY_IGNORES}" \
                   '.config.audit.ignore = ((.config.audit.ignore // {}) + $add)' \
                   composer.json > composer.json.tmp
                 mv composer.json.tmp composer.json
