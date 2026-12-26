@@ -441,6 +441,7 @@ class ComposerCveCheckTest extends TestCase
         self::assertSame([['name' => 'vendor/pkg', 'version' => '1.0.0']], $proxy->calls[0]['payload']['packages']);
         self::assertSame(['IC-061'], array_column($findings, 'id'));
         self::assertSame('OSV cross-reference incomplete', $findings[0]['title']);
+        self::assertSame(Severity::INFO, $findings[0]['severity']);
         self::assertSame(1, $findings[0]['evidence']['packages_not_checked']);
         self::assertSame(['vendor/branch'], $findings[0]['evidence']['packages']);
     }
@@ -457,6 +458,44 @@ class ComposerCveCheckTest extends TestCase
             'numeric branch' => ['2.x-dev'],
             'longer numeric branch' => ['2.4.x-dev'],
             'numeric branch with a v' => ['v3.x-dev'],
+        ];
+    }
+
+    /**
+     * Magento's own lockfile can hold branch packages, so those alone are only
+     * information. Any other gap in the answer stays a LOW finding.
+     *
+     * @dataProvider otherGapProvider
+     *
+     * @param list<array{name:string, version:string}> $extra Packages besides the branch package.
+     * @param list<mixed>                              $rows  Rows the proxy answers with.
+     */
+    public function testAnyOtherGapKeepsTheFindingLow(array $extra, array $rows): void
+    {
+        $lockPath = $this->writeLock([
+            ['name' => 'vendor/pkg', 'version' => '1.0.0'],
+            ['name' => 'vendor/branch', 'version' => 'dev-main'],
+            ...$extra,
+        ]);
+        $proxy = new FakeCveProxyClient([['findings' => $rows]]);
+
+        $findings = $this->makeCheck($lockPath, $proxy, enabled: true)->run();
+
+        self::assertSame(['IC-061'], array_column($findings, 'id'));
+        self::assertSame(Severity::LOW, $findings[0]['severity']);
+    }
+
+    /**
+     * @return array<string, array{list<array{name:string, version:string}>, list<mixed>}>
+     */
+    public static function otherGapProvider(): array
+    {
+        return [
+            'an advisory that cannot be read' => [[], [['package' => 'vendor/pkg', 'advisory_id' => '']]],
+            'a version that is no branch and cannot be looked up' => [
+                [['name' => 'vendor/long', 'version' => '1.0.0-' . str_repeat('a', 64)]],
+                [],
+            ],
         ];
     }
 
