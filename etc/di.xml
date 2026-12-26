@@ -325,8 +325,8 @@
         upload cron above (`var/log/ironcart_scan.log`) so operators
         can tail one file for all module-internal cron activity.
 
-        ConsumerFactory and LockManagerInterface are stock Magento
-        services injected with their framework-default wiring; the only
+        The other constructor arguments are stock Magento services
+        injected with their framework-default wiring; the only
         thing this declaration changes is the logger channel.
     -->
     <type name="IronCart\Scan\Cron\DrainScanConsumer">

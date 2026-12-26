@@ -113,6 +113,17 @@ class QueueWiringShapeTest extends TestCase
         self::assertSame(self::HANDLER, (string)$consumer['handler']);
     }
 
+    public function testQueueConsumerHasAnIdleLimit(): void
+    {
+        // #249 — without a positive maxIdleTime Magento's CallbackInvoker
+        // waits for a message forever, and 0 means the same as unset. The
+        // every-minute drain job then never returns on an empty queue.
+        $consumer = $this->firstByName($this->loadXml('queue_consumer.xml')->consumer, self::CONSUMER);
+        self::assertNotNull($consumer);
+        self::assertGreaterThan(0, (int)$consumer['maxIdleTime']);
+        self::assertLessThanOrEqual(5, (int)$consumer['maxIdleTime']);
+    }
+
     private function loadXml(string $filename): SimpleXMLElement
     {
         $path = self::ETC . '/' . $filename;
