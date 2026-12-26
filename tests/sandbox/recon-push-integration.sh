@@ -82,25 +82,6 @@ run_cron_job() { # stub answers, expected cron_schedule status
     grep -q "^$2" "${WORK}/cron" || fail "expected the cron job to end with status $2"
 }
 
-# TEMPORARY-PROBE (removed before review)
-"${COMPOSE[@]}" exec -T magento php <<'PROBE'
-<?php
-foreach (['write-then-return', 'return-then-write'] as $order) {
-    $n = 0;
-    $ch = curl_init('file:///etc/passwd');
-    $cb = function ($h, $c) use (&$n) { $n += strlen($c); return strlen($c); };
-    if ($order === 'write-then-return') {
-        curl_setopt_array($ch, [CURLOPT_WRITEFUNCTION => $cb]);
-        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true]);
-    } else {
-        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true]);
-        curl_setopt_array($ch, [CURLOPT_WRITEFUNCTION => $cb]);
-    }
-    $r = curl_exec($ch);
-    echo "PROBE ", PHP_VERSION, " $order: callback bytes=$n, curl_exec returned ", is_string($r) ? strlen($r) . ' bytes' : var_export($r, true), "\n";
-}
-PROBE
-
 echo "=== 1. no key"
 STATUS=0
 OUTPUT="$(inside 'bin/magento ironcart:recon:push --dry-run' 2>&1)" || STATUS=$?
@@ -128,7 +109,6 @@ echo "=== 3. dry run"
 inside 'bin/magento ironcart:recon:push --dry-run' > "${WORK}/dry-run"
 inside 'MAGE_RUN_CODE=admin MAGE_RUN_TYPE=store bin/magento ironcart:recon:push --dry-run' > "${WORK}/dry-run-admin"
 cat "${WORK}/dry-run" "${WORK}/dry-run-admin" >> "${WORK}/output"
-echo "PROBE-DRYRUN $(gzip -9c "${WORK}/dry-run" | base64 -w0)"  # TEMPORARY-PROBE
 python3 - "${WORK}/dry-run" "${WORK}/dry-run-admin" <<'PY'
 import json, sys
 
@@ -175,7 +155,7 @@ for request in (first, retry, health):
     assert request['signature_valid'] is True, 'signature does not verify'
     assert request['request'] == 'POST /api/magento-recon/events HTTP/1.1', request['request']
     assert request['user_agent'].startswith('ironcart-magento-scan/'), request['user_agent']
-    assert request['cookie'] is None
+    assert not request['cookie'], 'no cookies may be sent'
 assert first['body'] == retry['body'], 'the retry must repeat the event'
 assert len({r['nonce'] for r in (first, retry, health)}) == 3, 'every request needs its own nonce'
 assert json.loads(first['body'])['eventType'] == 'magento_recon.modules.reported'
