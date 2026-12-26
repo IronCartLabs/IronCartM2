@@ -107,6 +107,24 @@ jobs:
         # absent (Packagist derives it from the git tag).
         run: composer validate --strict --no-check-publish
 
+      - name: Check the license public key
+        # #251: with an empty key the module rejects every Pro license.
+        # Packagist serves the source at the tag, so the key must be in the
+        # tagged commit; adding it in this workflow would not reach stores.
+        # Packagist does not wait for this workflow either: do a manual dry
+        # run on `main` before tagging. The value is never printed.
+        run: |
+          php -r '
+            require "Check/License/LicensePublicKey.php";
+            $key = base64_decode(\IronCart\Scan\Check\License\LicensePublicKey::PUBLIC_KEY_BASE64, true);
+            $length = $key === false ? 0 : strlen($key);
+            if ($length !== 32) {
+                echo "::error::License public key has {$length} bytes, expected 32 (0 = empty or not base64). See issue 251.\n";
+                exit(1);
+            }
+            echo "License public key: present, 32 bytes.\n";
+          '
+
       - name: Build OSS Packagist artifact
         # `composer archive` honors the root composer.json's
         # `archive.exclude` rules (and falls back to .gitattributes
