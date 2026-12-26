@@ -112,7 +112,7 @@ The check inventory, in stable ID order. Each ID links to its reference page on 
 | [IC-912] | high / medium | Hyva   | `hyva-themes/*` composer package installed below the bundled min-version floor (high when the floor is security-tagged, medium otherwise) |
 | [IC-913] | medium   | Hyva        | Hyvä theme template references Alpine.js from a public JS CDN (jsdelivr / unpkg / cdnjs / esm.sh / jspm / skypack) instead of a vendored asset |
 | [IC-921] | medium   | PwaStudio   | GraphQL introspection enabled (`graphql/validation/disable_introspection = 0`) while `MAGE_MODE=production` |
-| [IC-922] | medium   | PwaStudio   | GraphQL `maximum_query_depth` / `maximum_query_complexity` missing or above safe ceilings (depth > 20, complexity > 300) |
+| [IC-922] | medium   | PwaStudio   | GraphQL `queryDepth` / `queryComplexity` DI arguments raised above Magento's own defaults (depth > 20; complexity > 300 up to 2.4.7, > 1000 from 2.4.8), or depth limit disabled |
 | [IC-923] | high     | PwaStudio   | GraphQL `web/graphql/cors_allowed_origins` contains a wildcard (`*`, `null`, or `*.example.com`) |
 | IC-200 | high     | Integrity   | `app/etc/env.php` file mode is not `0640` or stricter |
 | IC-201 | high     | Integrity   | `app/etc/env.php` owner is `root` or a known webserver user |
