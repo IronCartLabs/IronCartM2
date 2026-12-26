@@ -183,15 +183,18 @@
     -->
     <preference for="IronCart\Scan\Check\Upload\UploadClient"
                 type="IronCart\Scan\Check\Upload\CurlUploadClient"/>
+    <!--
+        The module version sent on upload (payload `source`,
+        `store.module_version` and the User-Agent) is NOT configured here.
+        UploadPayloadBuilder and UploadRunner take
+        IronCart\Scan\Model\ModuleVersion, which reads `setup_version`
+        from etc/module.xml at runtime. A string literal in this file sat
+        at 1.2.0 from v1.2.0 to v1.6.3 (IronCartLabs/IronCartM2#243);
+        ModuleVersionTest fails if one is added back.
+    -->
     <type name="IronCart\Scan\Check\Upload\UploadPayloadBuilder">
         <arguments>
-            <argument name="moduleVersion" xsi:type="string">1.2.0</argument>
             <argument name="licenseConfig" xsi:type="object">IronCart\Scan\Check\License\LicenseConfig</argument>
-        </arguments>
-    </type>
-    <type name="IronCart\Scan\Check\Upload\UploadRunner">
-        <arguments>
-            <argument name="moduleVersion" xsi:type="string">1.2.0</argument>
         </arguments>
     </type>
 
@@ -206,10 +209,11 @@
         The verifier is stateless and is wired shared so a single
         `bin/magento ironcart:scan` invocation parses the blob once.
 
-        Module behaviour does NOT change with license state — all 43
-        checks still run identically. Only the upload envelope picks up
-        an extra `license_blob` field so the hosted backend can flag the
-        resulting scan run as `tier='pro'`.
+        The upload path does not change with license state. The upload
+        envelope only picks up an extra `license_blob` field so the
+        hosted backend can flag the resulting scan run as `tier='pro'`.
+        (One registered check, Integrity\FileHashCheck, reads the license
+        itself and emits nothing without one; see its comment above.)
     -->
     <type name="IronCart\Scan\Check\License\LicenseVerifier" shared="true"/>
     <type name="IronCart\Scan\Check\License\LicenseConfig" shared="true">
