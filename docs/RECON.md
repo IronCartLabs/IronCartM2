@@ -122,9 +122,10 @@ request, ironcart.dev sees the IP address your server connects from.
   `store.baseUrls` holds the base URL set for each website. A domain that
   exists only on another store view is not in the list. A store registered in
   Recon under such a domain is answered with 409.
-- **A website on the admin's domain.** If the admin and a website other than
-  the default one share a domain, that domain is left out as well, because
-  the module cannot tell it from an admin-only one.
+- **A website on the admin's domain.** If the admin shares a domain with a
+  website other than the one in `store.baseUrl`, that domain is left out as
+  well, because the module cannot tell it from an admin-only one. This also
+  applies to your main website when `MAGE_RUN_CODE` selects another store.
 
 ## Results
 

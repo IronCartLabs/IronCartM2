@@ -202,8 +202,12 @@ class EventBuilderTest extends ReconTestCase
 
         return [
             'one URL for everything' => [['default' => $shop], $shopUrl, [$shopUrl]],
-            'URL set only on the default store view' => [
-                ['default' => [self::SECURE => 'https://old.example.com/'], 'stores/1' => $shop],
+            'URL set only on the default store view, custom admin URL' => [
+                [
+                    'default' => [self::SECURE => 'https://old.example.com/'],
+                    'stores/1' => $shop,
+                    'stores/0' => $admin,
+                ],
                 $shopUrl,
                 [$shopUrl, 'https://old.example.com'],
             ],
@@ -233,9 +237,17 @@ class EventBuilderTest extends ReconTestCase
                 [$shopUrl],
             ],
             'second website selected with MAGE_RUN_CODE' => [
-                ['default' => $shop, 'websites/2' => $second],
+                ['default' => $shop, 'websites/2' => $second, 'stores/0' => $admin],
                 $secondUrl,
                 [$secondUrl, $shopUrl],
+                2,
+            ],
+            // The admin is on shop.example.com here, and nothing in the
+            // settings says that the first website is too.
+            'the same, with the admin on the first website\'s domain' => [
+                ['default' => $shop, 'websites/2' => $second],
+                $secondUrl,
+                [$secondUrl],
                 2,
             ],
             'only the unsecure base URL is set' => [
