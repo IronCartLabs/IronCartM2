@@ -21,6 +21,7 @@ use IronCart\Scan\Check\PatchLevel\ComposerLockReader;
 use IronCart\Scan\Check\PwaStudio\GraphQlQueryComplexityCheck;
 use IronCart\Scan\Check\PwaStudio\PwaStudioDetector;
 use IronCart\Scan\Report\Severity;
+use Magento\Framework\App\ProductMetadataInterface;
 use Magento\Framework\ObjectManager\ConfigInterface;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
@@ -32,13 +33,17 @@ final class GraphQlQueryComplexityCheckTest extends TestCase
         $diConfig = $this->createMock(ConfigInterface::class);
         $diConfig->expects(self::never())->method('getArguments');
 
-        $check = new GraphQlQueryComplexityCheck($this->detectorReturning(false), $diConfig);
+        $check = new GraphQlQueryComplexityCheck(
+            $this->detectorReturning(false),
+            $diConfig,
+            $this->magento('2.4.7')
+        );
         self::assertSame([], $check->run());
     }
 
     /**
-     * The values Magento_GraphQl ships, in each shape getArguments() can
-     * return them. The extra keys stand in for the limiter's object
+     * The values Magento_GraphQl ships in 2.4.7, in each shape
+     * getArguments() can return them. The extra keys stand in for the limiter's object
      * arguments, which the check must ignore.
      *
      * @return array<string, array{0:array<string, mixed>}>
@@ -69,8 +74,83 @@ final class GraphQlQueryComplexityCheckTest extends TestCase
      */
     public function testStockInstallIsNotFlagged(array $arguments): void
     {
-        $check = new GraphQlQueryComplexityCheck($this->detectorReturning(true), $this->diConfig($arguments));
+        $check = $this->check('2.4.7', $arguments);
         self::assertSame([], $check->run());
+    }
+
+    /**
+     * Shipped queryComplexity per version, from `Magento_GraphQl`'s
+     * `etc/di.xml` at each tag.
+     *
+     * @return array<string, array{0:string, 1:int}>
+     */
+    public static function shippedComplexity(): array
+    {
+        return [
+            '2.4.4' => ['2.4.4', 300],
+            '2.4.4-p13' => ['2.4.4-p13', 300],
+            '2.4.5-p14' => ['2.4.5-p14', 300],
+            '2.4.6-p15' => ['2.4.6-p15', 300],
+            '2.4.7' => ['2.4.7', 300],
+            '2.4.7-p10' => ['2.4.7-p10', 300],
+            '2.4.8-beta1' => ['2.4.8-beta1', 300],
+            '2.4.8-beta2' => ['2.4.8-beta2', 1000],
+            '2.4.8' => ['2.4.8', 1000],
+            '2.4.8-p5' => ['2.4.8-p5', 1000],
+            '2.4.9' => ['2.4.9', 1000],
+        ];
+    }
+
+    /**
+     * @dataProvider shippedComplexity
+     */
+    public function testShippedComplexityIsNotFlaggedAndOneAboveItIs(string $version, int $shipped): void
+    {
+        $stock = $this->check($version, ['queryDepth' => 20, 'queryComplexity' => $shipped]);
+        self::assertSame([], $stock->run());
+
+        $raised = $this->check($version, ['queryDepth' => 20, 'queryComplexity' => $shipped + 1]);
+        $findings = $raised->run();
+        self::assertCount(1, $findings);
+        self::assertSame(Severity::MEDIUM, $findings[0]['severity']);
+        self::assertSame(
+            [[
+                'di_argument' => 'queryComplexity',
+                'observed' => $shipped + 1,
+                'ceiling' => $shipped,
+                'reason' => 'above_ceiling',
+            ]],
+            $findings[0]['evidence']['gaps']
+        );
+    }
+
+    /**
+     * @return array<string, array{0:string}>
+     */
+    public static function unknownVersions(): array
+    {
+        return [
+            'Magento could not tell' => ['UNKNOWN'],
+            'empty' => [''],
+            'branch name' => ['dev-main'],
+            'development branch' => ['2.4-develop'],
+        ];
+    }
+
+    /**
+     * An unknown version must not raise a false alarm on a stock 2.4.8+
+     * store, so the higher default applies.
+     *
+     * @dataProvider unknownVersions
+     */
+    public function testUnknownVersionUsesTheHigherDefault(string $version): void
+    {
+        $stock = $this->check($version, ['queryDepth' => 20, 'queryComplexity' => 1000]);
+        self::assertSame([], $stock->run());
+
+        $findings = $this->check($version, ['queryDepth' => 20, 'queryComplexity' => 1001])->run();
+        self::assertCount(1, $findings);
+        self::assertSame(1000, $findings[0]['evidence']['gaps'][0]['ceiling']);
     }
 
     public function testReadsTheArgumentsOfTheLimiterType(): void
@@ -81,25 +161,23 @@ final class GraphQlQueryComplexityCheckTest extends TestCase
             ->with('Magento\Framework\GraphQl\Query\QueryComplexityLimiter')
             ->willReturn(['queryDepth' => 20, 'queryComplexity' => 300]);
 
-        $check = new GraphQlQueryComplexityCheck($this->detectorReturning(true), $diConfig);
+        $check = new GraphQlQueryComplexityCheck(
+            $this->detectorReturning(true),
+            $diConfig,
+            $this->magento('2.4.7')
+        );
         self::assertSame([], $check->run());
     }
 
     public function testTighterLimitsAreNotFlagged(): void
     {
-        $check = new GraphQlQueryComplexityCheck(
-            $this->detectorReturning(true),
-            $this->diConfig(['queryDepth' => 10, 'queryComplexity' => 150])
-        );
+        $check = $this->check('2.4.7', ['queryDepth' => 10, 'queryComplexity' => 150]);
         self::assertSame([], $check->run());
     }
 
     public function testFlagsWhenDepthAboveCeiling(): void
     {
-        $check = new GraphQlQueryComplexityCheck(
-            $this->detectorReturning(true),
-            $this->diConfig(['queryDepth' => ['_v_' => 500], 'queryComplexity' => ['_v_' => 300]])
-        );
+        $check = $this->check('2.4.7', ['queryDepth' => ['_v_' => 500], 'queryComplexity' => ['_v_' => 300]]);
         $findings = $check->run();
         self::assertCount(1, $findings);
         self::assertSame('IC-922', $findings[0]['id']);
@@ -117,10 +195,7 @@ final class GraphQlQueryComplexityCheckTest extends TestCase
 
     public function testFlagsBothWhenBothAboveCeiling(): void
     {
-        $check = new GraphQlQueryComplexityCheck(
-            $this->detectorReturning(true),
-            $this->diConfig(['queryDepth' => '100', 'queryComplexity' => '100000'])
-        );
+        $check = $this->check('2.4.7', ['queryDepth' => '100', 'queryComplexity' => '100000']);
         $findings = $check->run();
         self::assertCount(1, $findings);
         $gaps = $findings[0]['evidence']['gaps'];
@@ -129,12 +204,12 @@ final class GraphQlQueryComplexityCheckTest extends TestCase
         self::assertSame(['above_ceiling', 'above_ceiling'], array_column($gaps, 'reason'));
     }
 
-    public function testDepthOfZeroIsReportedAsDisabled(): void
+    /**
+     * @dataProvider shippedComplexity
+     */
+    public function testDepthOfZeroIsReportedAsDisabled(string $version, int $shipped): void
     {
-        $check = new GraphQlQueryComplexityCheck(
-            $this->detectorReturning(true),
-            $this->diConfig(['queryDepth' => 0, 'queryComplexity' => 300])
-        );
+        $check = $this->check($version, ['queryDepth' => 0, 'queryComplexity' => $shipped]);
         $findings = $check->run();
         self::assertCount(1, $findings);
         self::assertSame(Severity::MEDIUM, $findings[0]['severity']);
@@ -146,10 +221,7 @@ final class GraphQlQueryComplexityCheckTest extends TestCase
     {
         // Magento's field-count pre-check rejects every query when the
         // complexity limit is 0: a broken endpoint, not an exposed one.
-        $check = new GraphQlQueryComplexityCheck(
-            $this->detectorReturning(true),
-            $this->diConfig(['queryDepth' => 20, 'queryComplexity' => 0])
-        );
+        $check = $this->check('2.4.7', ['queryDepth' => 20, 'queryComplexity' => 0]);
         self::assertSame([], $check->run());
     }
 
@@ -185,7 +257,7 @@ final class GraphQlQueryComplexityCheckTest extends TestCase
      */
     public function testUnreadableLimitsAreReportedAsNotChecked(?array $arguments, array $expectedUnreadable): void
     {
-        $check = new GraphQlQueryComplexityCheck($this->detectorReturning(true), $this->diConfig($arguments));
+        $check = $this->check('2.4.7', $arguments);
         $findings = $check->run();
         self::assertCount(1, $findings);
         self::assertSame('IC-922', $findings[0]['id']);
@@ -199,11 +271,37 @@ final class GraphQlQueryComplexityCheckTest extends TestCase
         $diConfig = $this->createMock(ConfigInterface::class);
         $diConfig->method('getArguments')->willThrowException(new RuntimeException('di cache unreadable'));
 
-        $check = new GraphQlQueryComplexityCheck($this->detectorReturning(true), $diConfig);
+        $check = new GraphQlQueryComplexityCheck(
+            $this->detectorReturning(true),
+            $diConfig,
+            $this->magento('2.4.7')
+        );
         $findings = $check->run();
         self::assertCount(1, $findings);
         self::assertSame(Severity::INFO, $findings[0]['severity']);
         self::assertSame('limits_unreadable', $findings[0]['evidence']['status']);
+    }
+
+    /**
+     * The check on a PWA Studio store with the given version and arguments.
+     *
+     * @param array<string, mixed>|null $arguments
+     */
+    private function check(string $version, ?array $arguments): GraphQlQueryComplexityCheck
+    {
+        return new GraphQlQueryComplexityCheck(
+            $this->detectorReturning(true),
+            $this->diConfig($arguments),
+            $this->magento($version)
+        );
+    }
+
+    private function magento(string $version): ProductMetadataInterface
+    {
+        $metadata = $this->createStub(ProductMetadataInterface::class);
+        $metadata->method('getVersion')->willReturn($version);
+
+        return $metadata;
     }
 
     /**

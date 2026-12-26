@@ -16,6 +16,8 @@
                 <item name="ironcart_scan" xsi:type="object">IronCart\Scan\Console\Command\ScanCommand</item>
                 <!-- Recon Phase 7.1 (IronCartLabs/IronCartWeb#1185) — operator-driven baseline rebuild. -->
                 <item name="recon_integrity_rebaseline" xsi:type="object">IronCart\Scan\Console\Command\ReconIntegrityRebaselineCommand</item>
+                <!-- Recon sender (#254) -->
+                <item name="ironcart_recon_push" xsi:type="object">IronCart\Scan\Console\Command\ReconPushCommand</item>
             </argument>
         </arguments>
     </type>
@@ -314,6 +316,30 @@
         <arguments>
             <argument name="logger" xsi:type="object">IronCartScanCronLogger</argument>
             <argument name="upgradeNagEmitter" xsi:type="object">IronCart\Scan\Check\License\UpgradeNagEmitter</argument>
+        </arguments>
+    </type>
+
+    <!--
+        Recon sender (#254). Nothing runs until a connection key is
+        configured. The proxy keeps the collectors from being constructed
+        before that check, and on every other bin/magento command.
+    -->
+    <type name="IronCart\Scan\Recon\Pusher">
+        <arguments>
+            <argument name="eventBuilder" xsi:type="object">IronCart\Scan\Recon\EventBuilder\Proxy</argument>
+        </arguments>
+    </type>
+    <type name="IronCart\Scan\Cron\ReconPush">
+        <arguments>
+            <argument name="logger" xsi:type="object">IronCartScanCronLogger</argument>
+        </arguments>
+    </type>
+    <!-- Keeps the connection key out of app/etc/config.php when settings are dumped (app:config:dump). -->
+    <type name="Magento\Config\Model\Config\TypePool">
+        <arguments>
+            <argument name="sensitive" xsi:type="array">
+                <item name="ironcart_scan/recon/connection_key" xsi:type="string">1</item>
+            </argument>
         </arguments>
     </type>
 
