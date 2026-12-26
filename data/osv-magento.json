@@ -3,8 +3,20 @@
   "generated_at": "2026-10-21",
   "source": "https://osv.dev/",
   "ecosystem": "Packagist",
-  "notes": "Generated from the OSV.dev Packagist dump per data/README.md. Advisories GHSA files under magento/community-edition (the magento/magento2 root package) are remapped to magento/product-community-edition, whose versions match. Core ranges that end before 2.4.4 are dropped. Fixes Adobe ships only as isolated patch files have no fixed Composer version and are not representable here; see IC-001 / the hotfix checks. v0 is read-only and bundled.",
+  "notes": "Generated from the OSV.dev Packagist dump per data/README.md. Advisories GHSA files under magento/community-edition (the magento/magento2 root package) are remapped to magento/product-community-edition, whose versions match. Core ranges that end before 2.4.4 are dropped. Fixes Adobe ships only as isolated patch files have no fixed Composer version and are not representable here; see IC-001 / the hotfix checks. Entries whose id starts with APSB come from that Adobe bulletin, not from OSV; generated_at is the date of the last OSV refresh. v0 is read-only and bundled.",
   "advisories": [
+    {
+      "id": "APSB26-237",
+      "aliases": [],
+      "summary": "Adobe bulletin APSB26-237 lists this package version as affected and fixes CVE-2026-141505 (CSRF), CVE-2026-141504 (incorrect authorization) and CVE-2026-141503 (SSRF) across five packages. Adobe does not say which CVE affects which package. All three are exploitable only when Add Secret Key to URLs (Stores > Configuration > Advanced > Admin > Security) is set to No; the default is Yes.",
+      "published": "2026-12-08",
+      "severity": "medium",
+      "package": "adobe-commerce/module-commerce-aco-exporter",
+      "affected": [
+        {"introduced": "0", "fixed": "1.2.2"}
+      ],
+      "reference": "https://www.adobe.com/trust/security/products/commerce/apsb26-237.html"
+    },
     {
       "id": "GHSA-27qh-8cxx-2cr5",
       "aliases": [],
@@ -715,6 +727,30 @@
         {"introduced": "0", "fixed": "3.35.3"}
       ],
       "reference": "https://osv.dev/vulnerability/GHSA-cxf4-7mrp-vvpr"
+    },
+    {
+      "id": "APSB26-237",
+      "aliases": [],
+      "summary": "Adobe bulletin APSB26-237 lists this package version as affected and fixes CVE-2026-141505 (CSRF), CVE-2026-141504 (incorrect authorization) and CVE-2026-141503 (SSRF) across five packages. Adobe does not say which CVE affects which package. All three are exploitable only when Add Secret Key to URLs (Stores > Configuration > Advanced > Admin > Security) is set to No; the default is Yes.",
+      "published": "2026-12-08",
+      "severity": "medium",
+      "package": "magento/graph-ql-bff",
+      "affected": [
+        {"introduced": "0", "fixed": "1.0.6"}
+      ],
+      "reference": "https://www.adobe.com/trust/security/products/commerce/apsb26-237.html"
+    },
+    {
+      "id": "APSB26-237",
+      "aliases": [],
+      "summary": "Adobe bulletin APSB26-237 lists this package version as affected and fixes CVE-2026-141505 (CSRF), CVE-2026-141504 (incorrect authorization) and CVE-2026-141503 (SSRF) across five packages. Adobe does not say which CVE affects which package. All three are exploitable only when Add Secret Key to URLs (Stores > Configuration > Advanced > Admin > Security) is set to No; the default is Yes.",
+      "published": "2026-12-08",
+      "severity": "medium",
+      "package": "magento/module-saas-common",
+      "affected": [
+        {"introduced": "0", "fixed": "103.6.2"}
+      ],
+      "reference": "https://www.adobe.com/trust/security/products/commerce/apsb26-237.html"
     },
     {
       "id": "GHSA-2444-8gj8-6fmx",
@@ -3038,6 +3074,30 @@
         {"introduced": "2.4.8-beta1", "last_affected": "2.4.8-beta1"}
       ],
       "reference": "https://helpx.adobe.com/security/products/magento/apsb25-08.html"
+    },
+    {
+      "id": "APSB26-237",
+      "aliases": [],
+      "summary": "Adobe bulletin APSB26-237 lists this package version as affected and fixes CVE-2026-141505 (CSRF), CVE-2026-141504 (incorrect authorization) and CVE-2026-141503 (SSRF) across five packages. Adobe does not say which CVE affects which package. All three are exploitable only when Add Secret Key to URLs (Stores > Configuration > Advanced > Admin > Security) is set to No; the default is Yes.",
+      "published": "2026-12-08",
+      "severity": "medium",
+      "package": "magento/services-connector",
+      "affected": [
+        {"introduced": "0", "fixed": "1.3.9"}
+      ],
+      "reference": "https://www.adobe.com/trust/security/products/commerce/apsb26-237.html"
+    },
+    {
+      "id": "APSB26-237",
+      "aliases": [],
+      "summary": "Adobe bulletin APSB26-237 lists this package version as affected and fixes CVE-2026-141505 (CSRF), CVE-2026-141504 (incorrect authorization) and CVE-2026-141503 (SSRF) across five packages. Adobe does not say which CVE affects which package. All three are exploitable only when Add Secret Key to URLs (Stores > Configuration > Advanced > Admin > Security) is set to No; the default is Yes.",
+      "published": "2026-12-08",
+      "severity": "medium",
+      "package": "magento/services-id",
+      "affected": [
+        {"introduced": "0", "last_affected": "3.3.5", "fixed": "3.3.7"}
+      ],
+      "reference": "https://www.adobe.com/trust/security/products/commerce/apsb26-237.html"
     },
     {
       "id": "GHSA-f57v-q966-7fh6",

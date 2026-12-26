@@ -139,7 +139,10 @@ final class MagentoPatchCatalog
      * that have a fix in the bulletin's Solution table for that edition.
      * Source: each bulletin's "Date published" and Solution table on
      * https://www.adobe.com/trust/security/products/commerce/<id>.html
-     * (captured 2026-11-16; no November 2026 Commerce bulletin).
+     * (captured 2026-11-16). Checked again 2026-12-26: Adobe published no
+     * November or December 2026 train. The only later Commerce bulletin,
+     * APSB26-237 (2026-12-08), ships fixed Composer packages, so it is in
+     * `data/osv-magento.json` (IC-002) and has no row here.
      *
      * @var list<array{label:string,released:string,bulletin:string,commerce:list<string>,open_source:list<string>}>
      */
