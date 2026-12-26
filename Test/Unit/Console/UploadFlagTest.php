@@ -27,6 +27,7 @@ use IronCart\Scan\Check\Upload\UploadConfig;
 use IronCart\Scan\Check\Upload\UploadPayloadBuilder;
 use IronCart\Scan\Check\Upload\UploadRunner;
 use IronCart\Scan\Check\PatchLevel\ComposerLockReader;
+use IronCart\Scan\Check\Support\StorefrontStore;
 use IronCart\Scan\Console\Command\ScanCommand;
 use IronCart\Scan\Model\ModuleVersion;
 use IronCart\Scan\Model\ScanEngineRunner;
@@ -290,7 +291,8 @@ class UploadFlagTest extends TestCase
             $productMetadata,
             new ComposerLockReader($lockPath),
             $scope,
-            $this->createConfiguredMock(ModuleVersion::class, ['get' => 'test-cli-module-version'])
+            $this->createConfiguredMock(ModuleVersion::class, ['get' => 'test-cli-module-version']),
+            $this->createMock(StorefrontStore::class)
         );
 
         $runner = new UploadRunner($config, $payloadBuilder, $client, $this->createConfiguredMock(ModuleVersion::class, ['get' => 'test-cli-module-version']));

@@ -23,6 +23,7 @@ declare(strict_types=1);
 namespace IronCart\Scan\Test\Unit\Check\Upload;
 
 use IronCart\Scan\Check\PatchLevel\ComposerLockReader;
+use IronCart\Scan\Check\Support\StorefrontStore;
 use IronCart\Scan\Check\Upload\UploadClient;
 use IronCart\Scan\Check\Upload\UploadClientResult;
 use IronCart\Scan\Check\Upload\UploadConfig;
@@ -508,7 +509,8 @@ class UploadRunnerTest extends TestCase
             $productMetadata,
             $lockReader,
             $scope,
-            $this->createConfiguredMock(ModuleVersion::class, ['get' => 'test-module-version'])
+            $this->createConfiguredMock(ModuleVersion::class, ['get' => 'test-module-version']),
+            $this->createMock(StorefrontStore::class)
         );
 
         return new UploadRunner(
