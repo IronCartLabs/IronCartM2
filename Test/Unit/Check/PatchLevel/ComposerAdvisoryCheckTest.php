@@ -313,6 +313,28 @@ class ComposerAdvisoryCheckTest extends TestCase
     }
 
     /**
+     * IC-003 and IC-004 report these CVEs from the patched files. A snapshot
+     * entry would report them twice and would also flag patched stores (#261).
+     */
+    public function testBundledSnapshotLeavesPatchFileCvesToTheSignatureChecks(): void
+    {
+        $versions = ['2.4.4-p18', '2.4.5-p17', '2.4.6-p15', '2.4.7-p10', '2.4.8-p5', '2.4.9'];
+        foreach ($versions as $version) {
+            $findings = $this->runBundled([
+                ['name' => 'magento/product-community-edition', 'version' => $version],
+            ]);
+            foreach ($findings as $finding) {
+                self::assertNotContains('CVE-2026-75650', $finding['evidence']['aliases']);
+                self::assertNotContains('CVE-2026-48356', $finding['evidence']['aliases']);
+            }
+        }
+        // Proves the metapackage is matched at all, so the loop is not vacuous.
+        self::assertNotSame([], $this->runBundled([
+            ['name' => 'magento/product-community-edition', 'version' => '2.4.8'],
+        ]));
+    }
+
+    /**
      * Run IC-002 with the shipped `data/osv-magento.json`, dated within 30
      * days of APSB26-237 so age grading does not raise the severity.
      *
