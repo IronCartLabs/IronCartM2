@@ -27,15 +27,20 @@
  *   - That's two cheap signals the existing PwaStudioDetector recognises;
  *     no npm install required.
  *
- * The CI cell also forces:
+ * Preconditions the cell has to provide (#240 moved the checks onto the
+ * sources Magento really uses):
  *   - `MAGE_MODE=production` (so IC-921 has a chance to fire),
- *   - `graphql/validation/disable_introspection = 0`
- *     (so IC-921 fires deterministically),
- *   - `graphql/validation/maximum_query_depth` and
- *     `graphql/validation/maximum_query_complexity` unset
- *     (so IC-922 fires),
- *   - `web/graphql/cors_allowed_origins = *`
- *     (so IC-923 fires HIGH).
+ *   - no `graphql/disable_introspection` key in `app/etc/env.php`, which
+ *     is the stock state (so IC-921 fires),
+ *   - no `di.xml` override of `QueryComplexityLimiter`'s `queryDepth` /
+ *     `queryComplexity`, again the stock state (so IC-922 reads 20 / 300
+ *     and stays silent),
+ *   - `Graycore_Cors` not installed (so IC-923 reports "not checked" at
+ *     info, whatever `web/graphql/cors_allowed_origins` holds).
+ *
+ * No CI job runs this script at the moment: the `integration-pwa` cell is
+ * out of `.github/workflows/ci.yml`. The #240 edits below have not been
+ * executed.
  *
  * @copyright Copyright (c) Ironcart (https://ironcart.dev)
  * @license   MIT
@@ -77,7 +82,8 @@ if (($record['signals']['npm'] ?? false) !== true) {
 }
 echo "pwa-integration: PwaStudioDetector OK\n";
 
-// 2. IC-921 — introspection allowed AND MAGE_MODE=production. Must fire.
+// 2. IC-921: no graphql/disable_introspection key in env.php AND
+//    MAGE_MODE=production. Must fire.
 $ic921 = $objectManager->get(GraphQlIntrospectionCheck::class);
 $ic921Findings = $ic921->run();
 if (!is_array($ic921Findings) || $ic921Findings === []) {
@@ -99,50 +105,32 @@ if (!$ic921Hit) {
 }
 echo "pwa-integration: IC-921 OK\n";
 
-// 3. IC-922 — depth + complexity unset/zero, must report gaps.
+// 3. IC-922: stock DI arguments (queryDepth 20, queryComplexity 300) must
+//    be read from the real object-manager configuration and produce no
+//    finding. An info "not checked" finding here means the DI read failed.
 $ic922 = $objectManager->get(GraphQlQueryComplexityCheck::class);
 $ic922Findings = $ic922->run();
-if (!is_array($ic922Findings) || $ic922Findings === []) {
-    fwrite(STDERR, "pwa-integration: IC-922 produced no findings despite unset depth/complexity\n");
+if ($ic922Findings !== []) {
+    fwrite(STDERR, "pwa-integration: IC-922 must stay silent on stock DI arguments\n");
+    fwrite(STDERR, json_encode($ic922Findings, JSON_PRETTY_PRINT) . "\n");
     exit(6);
 }
-$ic922Hit = null;
-foreach ($ic922Findings as $f) {
-    if (($f['id'] ?? null) === GraphQlQueryComplexityCheck::ID) {
-        $ic922Hit = $f;
-        break;
-    }
-}
-if ($ic922Hit === null) {
-    fwrite(STDERR, "pwa-integration: IC-922 fired but id mismatch\n");
-    exit(7);
-}
-$gaps = $ic922Hit['evidence']['gaps'] ?? null;
-if (!is_array($gaps) || $gaps === []) {
-    fwrite(STDERR, "pwa-integration: IC-922 evidence.gaps must be a non-empty array\n");
-    fwrite(STDERR, json_encode($ic922Hit, JSON_PRETTY_PRINT) . "\n");
-    exit(8);
-}
-echo sprintf("pwa-integration: IC-922 OK (%d gap(s))\n", count($gaps));
+echo "pwa-integration: IC-922 OK (stock limits read, no finding)\n";
 
-// 4. IC-923 — wildcard CORS origin must produce a HIGH severity finding.
+// 4. IC-923: Graycore_Cors is not installed, so the check must report
+//    "not checked" at info rather than a wildcard finding or nothing.
 $ic923 = $objectManager->get(GraphQlCorsWildcardCheck::class);
 $ic923Findings = $ic923->run();
-if (!is_array($ic923Findings) || $ic923Findings === []) {
-    fwrite(STDERR, "pwa-integration: IC-923 produced no findings despite wildcard CORS origin\n");
+if (!is_array($ic923Findings) || count($ic923Findings) !== 1) {
+    fwrite(STDERR, "pwa-integration: IC-923 must emit exactly one finding without Graycore_Cors\n");
+    fwrite(STDERR, json_encode($ic923Findings, JSON_PRETTY_PRINT) . "\n");
     exit(9);
 }
-$ic923Hit = false;
-foreach ($ic923Findings as $f) {
-    if (($f['id'] ?? null) === GraphQlCorsWildcardCheck::ID
-        && ($f['severity'] ?? null) === Severity::HIGH
-    ) {
-        $ic923Hit = true;
-        break;
-    }
-}
-if (!$ic923Hit) {
-    fwrite(STDERR, "pwa-integration: IC-923 fired but didn't match expected (id+severity=HIGH)\n");
+if (($ic923Findings[0]['id'] ?? null) !== GraphQlCorsWildcardCheck::ID
+    || ($ic923Findings[0]['severity'] ?? null) !== Severity::INFO
+    || ($ic923Findings[0]['evidence']['status'] ?? null) !== 'cors_module_absent'
+) {
+    fwrite(STDERR, "pwa-integration: IC-923 didn't match expected (id+severity=INFO+status)\n");
     fwrite(STDERR, json_encode($ic923Findings, JSON_PRETTY_PRINT) . "\n");
     exit(10);
 }
