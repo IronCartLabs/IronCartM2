@@ -210,7 +210,8 @@ query "DELETE FROM core_config_data WHERE path LIKE 'ironcart_scan/recon/%';
        DELETE FROM core_config_data WHERE scope = 'stores' AND scope_id = 0 AND path LIKE 'web/%secure/base_url';
        DELETE FROM core_config_data WHERE scope = 'default' AND path = 'web/secure/base_url';
        DELETE FROM cron_schedule WHERE job_code LIKE 'ironcart_scan%'"
-inside "pkill -f ${DIR}/stub.php || true; rm -rf ${DIR}
+# The bracket keeps pkill from matching the shell it runs in.
+inside "pkill -f '[r]econ-stub/stub.php' || true; rm -rf ${DIR}
     bin/magento setup:config:set -n --consumers-wait-for-messages=1
     bin/magento cache:flush > /dev/null"
 rm -rf "${WORK}"
