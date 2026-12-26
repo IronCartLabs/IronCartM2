@@ -20,10 +20,12 @@ namespace IronCart\Scan\Recon;
 use DateTimeImmutable;
 use DateTimeZone;
 use IronCart\Scan\Check\PatchLevel\ComposerLockReader;
+use IronCart\Scan\Check\Support\StorefrontStore;
 use IronCart\Scan\Model\ModuleVersion;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\App\ProductMetadataInterface;
 use Magento\Store\Model\ScopeInterface;
+use Magento\Store\Model\Store;
 use Magento\Store\Model\StoreManagerInterface;
 use Throwable;
 
@@ -49,10 +51,12 @@ class EventBuilder
     private const FIRST_PARTY_PATTERN = '#^magento/(module-|framework|theme-|language-)#';
 
     private const PATH_SECURE_BASE_URL = 'web/secure/base_url';
+    private const PATH_UNSECURE_BASE_URL = 'web/unsecure/base_url';
 
     public function __construct(
         private readonly ScopeConfigInterface $scopeConfig,
         private readonly StoreManagerInterface $storeManager,
+        private readonly StorefrontStore $storefrontStore,
         private readonly ComposerLockReader $composerLockReader,
         private readonly ProductMetadataInterface $productMetadata,
         private readonly ModuleVersion $moduleVersion
@@ -87,26 +91,39 @@ class EventBuilder
      * The URLs the server matches against the store the key was issued for.
      * It checks every event, so both events carry both fields.
      *
-     * The scopes are named explicitly and must stay that way. Magento cron
-     * runs with the admin store as the current store, and "Use Custom Admin
-     * URL" saves the admin domain as web/secure/base_url for store ID 0. A
-     * read at store scope without a store would return that domain.
+     * `baseUrl` is the URL a scan upload sends as `store.base_url`: the
+     * website registers a scanned store under it.
+     *
+     * No URL may be sent that only the admin uses. "Use Custom Admin URL"
+     * saves it for store ID 0. A store can also keep it at default scope
+     * and set the public URLs per website, and then a website without its
+     * own URL inherits it. So the admin store's origin is left out of
+     * `baseUrls`, unless the storefront is on the same origin.
      *
      * @return array{baseUrl:string,baseUrls:list<string>}
      */
     private function store(): array
     {
-        $baseUrl = self::httpsUrl(
-            $this->scopeConfig->getValue(self::PATH_SECURE_BASE_URL, ScopeConfigInterface::SCOPE_TYPE_DEFAULT)
-        );
+        $storeUrl = $this->storefrontUrl();
+        $baseUrl = self::httpsUrl($storeUrl);
         if ($baseUrl === null) {
             throw new PushException(
-                'The secure base URL at default scope (web/secure/base_url) is not an https:// URL. '
+                'The secure base URL (web/secure/base_url) of the default store view is not an https:// URL. '
                 . 'Recon needs one to match this store. Nothing was sent.'
             );
         }
 
-        $origins = [];
+        $storeOrigin = self::httpsUrl($storeUrl, false);
+        $adminOrigin = self::httpsUrl(
+            $this->scopeConfig->getValue(
+                self::PATH_SECURE_BASE_URL,
+                ScopeInterface::SCOPE_STORE,
+                Store::DEFAULT_STORE_ID
+            ),
+            false
+        );
+
+        $origins = [$storeOrigin => $storeOrigin];
         foreach ($this->storeManager->getWebsites() as $website) {
             $websiteId = (int) $website->getId();
             if ($websiteId === 0) {
@@ -120,7 +137,7 @@ class EventBuilder
                 ),
                 false
             );
-            if ($origin !== null) {
+            if ($origin !== null && $origin !== $adminOrigin) {
                 $origins[$origin] = $origin;
             }
         }
@@ -129,6 +146,17 @@ class EventBuilder
             'baseUrl' => $baseUrl,
             'baseUrls' => array_slice(array_values($origins), 0, self::MAX_BASE_URLS),
         ];
+    }
+
+    /**
+     * Same store and same fallback as UploadPayloadBuilder::resolveBaseUrl().
+     */
+    private function storefrontUrl(): mixed
+    {
+        $storeId = $this->storefrontStore->get()->getId();
+
+        return $this->scopeConfig->getValue(self::PATH_SECURE_BASE_URL, ScopeInterface::SCOPE_STORE, $storeId)
+            ?: $this->scopeConfig->getValue(self::PATH_UNSECURE_BASE_URL, ScopeInterface::SCOPE_STORE, $storeId);
     }
 
     /**
@@ -222,6 +250,7 @@ class EventBuilder
     /**
      * Lower-case scheme and host, no trailing slash; user info, query and
      * fragment are dropped. Null unless it is an absolute https:// URL.
+     * Without the path it is an origin, so the default port goes too.
      *
      * @param mixed $url
      */
@@ -236,7 +265,7 @@ class EventBuilder
         }
 
         return 'https://' . strtolower($parts['host'])
-            . (isset($parts['port']) && $parts['port'] !== 443 ? ':' . $parts['port'] : '')
+            . (isset($parts['port']) && ($withPath || $parts['port'] !== 443) ? ':' . $parts['port'] : '')
             . ($withPath ? rtrim($parts['path'] ?? '', '/') : '');
     }
 }

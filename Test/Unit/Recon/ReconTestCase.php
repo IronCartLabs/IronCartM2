@@ -12,6 +12,7 @@ declare(strict_types=1);
 namespace IronCart\Scan\Test\Unit\Recon;
 
 use IronCart\Scan\Check\PatchLevel\ComposerLockReader;
+use IronCart\Scan\Check\Support\StorefrontStore;
 use IronCart\Scan\Model\ModuleVersion;
 use IronCart\Scan\Recon\ConnectionConfig;
 use IronCart\Scan\Recon\EventBuilder;
@@ -19,6 +20,7 @@ use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\App\ProductMetadataInterface;
 use Magento\Framework\Encryption\EncryptorInterface;
 use Magento\Framework\Module\ModuleListInterface;
+use Magento\Store\Model\Store;
 use Magento\Store\Model\StoreManagerInterface;
 use PHPUnit\Framework\TestCase;
 
@@ -47,7 +49,8 @@ abstract class ReconTestCase extends TestCase
     /**
      * Scope config as it behaves during Magento cron: the current store and
      * website are the admin ones (ID 0), so a scoped read without a code
-     * resolves to them. Store and website values fall back to the default.
+     * resolves to them. Values fall back from store to website to default.
+     * A store has the same ID as its website here.
      *
      * @param array<string,array<string,string>> $values Scope ('default',
      *        'websites/1', 'stores/0') => path => value.
@@ -59,7 +62,7 @@ abstract class ReconTestCase extends TestCase
             static function (string $path, string $scope = 'default', $code = null) use ($values): ?string {
                 $scopes = match ($scope) {
                     'website', 'websites' => ['websites/' . (int) $code],
-                    'store', 'stores' => ['stores/' . (int) $code],
+                    'store', 'stores' => ['stores/' . (int) $code, 'websites/' . (int) $code],
                     default => [],
                 };
                 foreach ([...$scopes, 'default'] as $candidate) {
@@ -77,9 +80,12 @@ abstract class ReconTestCase extends TestCase
     /**
      * @param list<int> $websiteIds
      */
-    protected function storeManager(array $websiteIds): StoreManagerInterface
+    protected function storeManager(array $websiteIds, int $currentStoreId = 0): StoreManagerInterface
     {
+        $store = fn (int $id): Store => $this->createConfiguredMock(Store::class, ['getId' => $id]);
         $storeManager = $this->createMock(StoreManagerInterface::class);
+        $storeManager->method('getStore')->willReturn($store($currentStoreId));
+        $storeManager->method('getDefaultStoreView')->willReturn($store(1));
         $storeManager->method('getWebsites')->willReturn(array_map(
             static fn (int $id): object => new class ($id) {
                 public function __construct(private readonly int $id)
@@ -131,15 +137,18 @@ abstract class ReconTestCase extends TestCase
         ?ComposerLockReader $reader = null,
         ?array $config = null,
         array $websiteIds = [1],
-        string $edition = 'Community'
+        string $edition = 'Community',
+        int $currentStoreId = 0
     ): EventBuilder {
+        $storeManager = $this->storeManager($websiteIds, $currentStoreId);
         $metadata = $this->createMock(ProductMetadataInterface::class);
         $metadata->method('getVersion')->willReturn('2.4.8-p2');
         $metadata->method('getEdition')->willReturn($edition);
 
         return new EventBuilder(
             $this->scopeConfig($config ?? ['default' => ['web/secure/base_url' => self::PUBLIC_URL]]),
-            $this->storeManager($websiteIds),
+            $storeManager,
+            new StorefrontStore($storeManager),
             $reader ?? new ComposerLockReader(__DIR__ . '/_files/composer-with-credentials.lock'),
             $metadata,
             $this->moduleVersion()

@@ -68,8 +68,8 @@ second is not sent.
 | Field | Content |
 |---|---|
 | `eventType`, `eventId`, `timestamp` | Event name, a random ID, the time in UTC |
-| `store.baseUrl` | The secure base URL at default scope |
-| `store.baseUrls` | The https origins (`https://host[:port]`) of your websites, at most 50 |
+| `store.baseUrl` | The secure base URL of your default store view. It is the URL a [scan upload](UPLOAD.md) sends as `store.base_url`. If you select another store with `MAGE_RUN_CODE`, it is that store's URL |
+| `store.baseUrls` | The https origin (`https://host[:port]`) of `store.baseUrl`, then the origins of your websites, at most 50 |
 | `store.magentoVersion` | For example `2.4.8-p2` |
 | `store.magentoEdition` | `oss`, `commerce` or `unknown` |
 | `modules[]` | One entry per package in `composer.lock`, development packages included |
@@ -101,9 +101,12 @@ request, ironcart.dev sees the IP address your server connects from.
 - The connection key itself. Requests are signed with it
 - Repository, `dist` or `source` URLs, checksums and credentials from
   `composer.lock` or `auth.json`
-- Your admin URL. With **Use Custom Admin URL** on, Magento stores the admin
-  domain as a base URL of the admin store. The sender does not read that
-  store's settings
+- A domain that only your admin uses, whether it is set with **Use Custom
+  Admin URL** or as the base URL at default scope with the public URLs set
+  per website or store view. The sender compares each website's URL with the
+  admin store's and leaves out a match. The default store view's own URL is
+  always sent
+- Domains that are set only on a store view, except the default store view's
 - Modules in `app/code` that are not Composer packages
 - Scan findings, file contents, and anything from `app/etc/env.php`
 
@@ -113,10 +116,15 @@ request, ironcart.dev sees the IP address your server connects from.
   `magento/framework*`, `magento/theme-*` and `magento/language-*` are left
   out. If more than 1000 remain, the push fails and nothing is sent.
 - **Under 1 MiB per event.** Above that, the push fails and nothing is sent.
-- **https only.** `web/secure/base_url` at default scope must be an
-  `https://` URL.
-- **Website scope.** `store.baseUrls` holds the base URL of each website. A
-  domain set only on a single store view is not in the list.
+- **https only.** The secure base URL (`web/secure/base_url`) of the default
+  store view must be an `https://` URL.
+- **Website scope.** Apart from the default store view's URL,
+  `store.baseUrls` holds the base URL set for each website. A domain that
+  exists only on another store view is not in the list. A store registered in
+  Recon under such a domain is answered with 409.
+- **A website on the admin's domain.** If the admin and a website other than
+  the default one share a domain, that domain is left out as well, because
+  the module cannot tell it from an admin-only one.
 
 ## Results
 

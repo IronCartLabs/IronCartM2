@@ -12,8 +12,11 @@ declare(strict_types=1);
 namespace IronCart\Scan\Test\Unit\Recon;
 
 use IronCart\Scan\Check\PatchLevel\ComposerLockReader;
+use IronCart\Scan\Check\Support\StorefrontStore;
+use IronCart\Scan\Check\Upload\UploadPayloadBuilder;
 use IronCart\Scan\Recon\EventBuilder;
 use IronCart\Scan\Recon\PushException;
+use Magento\Framework\App\ProductMetadataInterface;
 use Magento\Store\Model\ScopeInterface;
 
 /**
@@ -153,14 +156,109 @@ class EventBuilderTest extends ReconTestCase
         self::assertStringNotContainsString('admin-only', implode('', $bodies));
     }
 
+    /**
+     * `baseUrl` has to be the URL the scan upload registers the store
+     * under, and a domain only the admin uses must not be sent.
+     *
+     * @dataProvider storeUrls
+     *
+     * @param array<string,array<string,string>> $config
+     * @param list<string>                       $baseUrls
+     */
+    public function testSendsTheUploadUrlAndNoAdminDomain(
+        array $config,
+        string $baseUrl,
+        array $baseUrls,
+        int $currentStoreId = 0
+    ): void {
+        $bodies = $this->eventBuilder(null, $config, [0, 1, 2], 'Community', $currentStoreId)->build();
+
+        foreach ($this->decode($bodies) as $event) {
+            self::assertSame($baseUrl, $event['store']['baseUrl']);
+            self::assertSame($baseUrls, $event['store']['baseUrls']);
+        }
+        self::assertStringNotContainsString('admin-only', implode('', $bodies));
+
+        $upload = new UploadPayloadBuilder(
+            $this->createMock(ProductMetadataInterface::class),
+            new ComposerLockReader(__DIR__ . '/_files/does-not-exist.lock'),
+            $this->scopeConfig($config),
+            $this->moduleVersion(),
+            new StorefrontStore($this->storeManager([0, 1, 2], $currentStoreId))
+        );
+        self::assertSame($upload->build([])['store']['base_url'], $baseUrl);
+    }
+
+    /**
+     * @return array<string,array{0:array<string,array<string,string>>,1:string,2:list<string>,3?:int}>
+     */
+    public static function storeUrls(): array
+    {
+        $shop = [self::SECURE => self::PUBLIC_URL];
+        $second = [self::SECURE => 'https://second.example.com/'];
+        $admin = [self::SECURE => self::ADMIN_URL];
+        $shopUrl = 'https://shop.example.com';
+        $secondUrl = 'https://second.example.com';
+
+        return [
+            'one URL for everything' => [['default' => $shop], $shopUrl, [$shopUrl]],
+            'URL set only on the default store view' => [
+                ['default' => [self::SECURE => 'https://old.example.com/'], 'stores/1' => $shop],
+                $shopUrl,
+                [$shopUrl, 'https://old.example.com'],
+            ],
+            'custom admin URL, several websites' => [
+                ['default' => $shop, 'websites/2' => $second, 'stores/0' => $admin],
+                $shopUrl,
+                [$shopUrl, $secondUrl],
+            ],
+            'admin domain at default scope, public URLs per website' => [
+                ['default' => $admin, 'websites/1' => $shop, 'websites/2' => $second],
+                $shopUrl,
+                [$shopUrl, $secondUrl],
+            ],
+            'admin domain at default scope, second website inherits it' => [
+                ['default' => $admin, 'websites/1' => $shop],
+                $shopUrl,
+                [$shopUrl],
+            ],
+            'admin domain at default scope, public URL on the store view' => [
+                ['default' => $admin, 'stores/1' => $shop],
+                $shopUrl,
+                [$shopUrl],
+            ],
+            'domain that exists only on another store view' => [
+                ['default' => $shop, 'stores/2' => $second],
+                $shopUrl,
+                [$shopUrl],
+            ],
+            'second website selected with MAGE_RUN_CODE' => [
+                ['default' => $shop, 'websites/2' => $second],
+                $secondUrl,
+                [$secondUrl, $shopUrl],
+                2,
+            ],
+            'only the unsecure base URL is set' => [
+                ['default' => [self::UNSECURE => self::PUBLIC_URL]],
+                $shopUrl,
+                [$shopUrl],
+            ],
+            'port and path' => [
+                ['default' => [self::SECURE => 'https://Shop.example.com:443/en/']],
+                'https://shop.example.com:443/en',
+                [$shopUrl],
+            ],
+        ];
+    }
+
     public function testBaseUrlsAreDistinctHttpsOrigins(): void
     {
         $config = [
             'default' => [self::SECURE => 'https://user:pw@Shop.Example.com:8443/store/?a=b#c'],
-            'websites/1' => [self::SECURE => 'https://ONE.example.com:443/en/'],
-            'websites/2' => [self::SECURE => 'https://one.example.com/fr/'],
-            'websites/3' => [self::SECURE => 'http://insecure.example.com/'],
-            'websites/4' => [self::SECURE => '{{base_url}}'],
+            'websites/2' => [self::SECURE => 'https://ONE.example.com:443/en/'],
+            'websites/3' => [self::SECURE => 'https://one.example.com/fr/'],
+            'websites/4' => [self::SECURE => 'http://insecure.example.com/'],
+            'websites/5' => [self::SECURE => '{{base_url}}'],
         ];
 
         $events = $this->decode($this->eventBuilder(null, $config, [1, 2, 3, 4, 5])->build());
@@ -168,7 +266,7 @@ class EventBuilderTest extends ReconTestCase
         self::assertSame(
             [
                 'baseUrl' => 'https://shop.example.com:8443/store',
-                'baseUrls' => ['https://one.example.com', 'https://shop.example.com:8443'],
+                'baseUrls' => ['https://shop.example.com:8443', 'https://one.example.com'],
             ],
             $events[EventBuilder::EVENT_HEALTH]['store']
         );
@@ -189,7 +287,7 @@ class EventBuilderTest extends ReconTestCase
     /**
      * @dataProvider unusableBaseUrls
      */
-    public function testRefusesADefaultBaseUrlThatIsNotHttps(?string $url): void
+    public function testRefusesAStoreUrlThatIsNotHttps(?string $url): void
     {
         $this->expectException(PushException::class);
         $this->expectExceptionMessage('web/secure/base_url');

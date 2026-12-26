@@ -277,8 +277,8 @@
                     <label>Connection key</label>
                     <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
                     <comment><![CDATA[
-                        Starts with <code>icr1.</code>. Generate it for
-                        this store in Recon on ironcart.dev. Entering a
+                        Starts with <code>icr1.</code>. Connection keys
+                        are not available on ironcart.dev yet. Entering a
                         key turns the daily push on; clearing it turns
                         the push off. Stored encrypted. The environment
                         variable

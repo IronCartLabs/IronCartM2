@@ -14,8 +14,10 @@
 # What it asserts:
 #   1. Without a key the command stops with exit code 2.
 #   2. The key set through config:set is stored encrypted.
-#   3. The dry run prints two events with the public URLs, also when Magento
-#      runs as the admin store (as cron does) and a custom admin URL is set.
+#   3. The dry run prints two events with the public URL and never the admin
+#      domain, also when Magento runs as the admin store (as cron does). Three
+#      layouts: a custom admin URL, and the admin domain at default scope with
+#      the public URL on the website or on the store view.
 #   4. A push over TLS signs what it sends, retries a 503 with the same body
 #      and a new nonce, and handles 200, 401, 429 and an oversized response.
 #   5. It refuses an untrusted certificate and a host outside the allow list.
@@ -69,6 +71,33 @@ expect() { # exit code, number of requests, text in the output
     case "${OUTPUT}" in *"$3"*) ;; *) fail "expected '$3' in the output" ;; esac
 }
 
+clear_base_urls() {
+    query "DELETE FROM core_config_data WHERE path = 'web/secure/base_url'
+           OR (scope = 'stores' AND scope_id = 0 AND path = 'web/unsecure/base_url')"
+}
+
+custom_admin_url() { # the two stores/0 rows are what the admin saves
+    clear_base_urls
+    set_base_url default 0 web/secure/base_url https://shop.example.test/
+    set_base_url stores 0 web/secure/base_url https://admin-only.example.test/
+    set_base_url stores 0 web/unsecure/base_url https://admin-only.example.test/
+}
+
+admin_url_at_default_scope() { # scope and ID that hold the public URL
+    clear_base_urls
+    set_base_url default 0 web/secure/base_url https://admin-only.example.test/
+    set_base_url "$1" "$2" web/secure/base_url https://shop.example.test/
+}
+
+dry_run() {
+    inside 'bin/magento cache:flush > /dev/null'
+    inside 'bin/magento ironcart:recon:push --dry-run' > "${WORK}/dry-run"
+    inside 'MAGE_RUN_CODE=admin MAGE_RUN_TYPE=store bin/magento ironcart:recon:push --dry-run' \
+        > "${WORK}/dry-run-admin"
+    cat "${WORK}/dry-run" "${WORK}/dry-run-admin" >> "${WORK}/output"
+    python3 "${WORK}/check-dry-run.py" "${WORK}/dry-run" "${WORK}/dry-run-admin"
+}
+
 run_cron_job() { # stub answers, expected cron_schedule status
     inside "echo '$1' > ${DIR}/answers; : > ${DIR}/requests"
     query "DELETE FROM cron_schedule WHERE job_code = 'ironcart_scan_recon_push';
@@ -89,10 +118,6 @@ echo "${OUTPUT}"
 [ "${STATUS}" -eq 2 ] || fail "expected exit 2 without a key, got ${STATUS}"
 
 echo "=== 2. configuration"
-# The two stores/0 rows are what "Use Custom Admin URL" saves in the admin.
-set_base_url default 0 web/secure/base_url https://shop.example.test/
-set_base_url stores 0 web/secure/base_url https://admin-only.example.test/
-set_base_url stores 0 web/unsecure/base_url https://admin-only.example.test/
 inside "
     bin/magento config:set ironcart_scan/recon/connection_key icr1.${STORE_ID}.${SECRET} > /dev/null
     bin/magento config:set ironcart_scan/recon/endpoint https://localhost:${PORT}/api/magento-recon/events
@@ -106,10 +131,7 @@ STORED="$(query "SELECT value FROM core_config_data WHERE path = 'ironcart_scan/
 case "${STORED}" in *"${SECRET}"*) fail "the connection key is stored in plain text" ;; esac
 
 echo "=== 3. dry run"
-inside 'bin/magento ironcart:recon:push --dry-run' > "${WORK}/dry-run"
-inside 'MAGE_RUN_CODE=admin MAGE_RUN_TYPE=store bin/magento ironcart:recon:push --dry-run' > "${WORK}/dry-run-admin"
-cat "${WORK}/dry-run" "${WORK}/dry-run-admin" >> "${WORK}/output"
-python3 - "${WORK}/dry-run" "${WORK}/dry-run-admin" <<'PY'
+cat > "${WORK}/check-dry-run.py" <<'PY'
 import json, sys
 
 for path in sys.argv[1:]:
@@ -132,6 +154,15 @@ for path in sys.argv[1:]:
     print('dry run OK:', len(names), 'packages,', len(text), 'bytes,', json.dumps(modules['store']))
     print('health event:', json.dumps(health))
 PY
+echo "--- admin domain at default scope, public URL on the website"
+admin_url_at_default_scope websites 1
+dry_run
+echo "--- admin domain at default scope, public URL on the store view"
+admin_url_at_default_scope stores 1
+dry_run
+echo "--- custom admin URL; the rest of the script keeps this one"
+custom_admin_url
+dry_run
 
 echo "=== 4. push against the stub"
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost \
@@ -206,9 +237,8 @@ done
 inside 'grep "Recon push" var/log/ironcart_scan.log' || fail "nothing about the push in var/log/ironcart_scan.log"
 
 echo "=== clean up"
+clear_base_urls
 query "DELETE FROM core_config_data WHERE path LIKE 'ironcart_scan/recon/%';
-       DELETE FROM core_config_data WHERE scope = 'stores' AND scope_id = 0 AND path LIKE 'web/%secure/base_url';
-       DELETE FROM core_config_data WHERE scope = 'default' AND path = 'web/secure/base_url';
        DELETE FROM cron_schedule WHERE job_code LIKE 'ironcart_scan%'"
 # The bracket keeps pkill from matching the shell it runs in.
 inside "pkill -f '[r]econ-stub/stub.php' || true; rm -rf ${DIR}
