@@ -731,8 +731,11 @@ jobs:
         # Stores the values "Use Custom Admin URL" saves for store 0, then
         # scans and builds the payload with the admin store current, as
         # Magento cron does. Nothing is sent. Also asserts that IC-021 and
-        # IC-022 judge the storefront there (#272); storefront HTTPS is on
-        # for the default website only.
+        # IC-022 judge the storefront there (#272).
+        #
+        # IC-022 is checked with the admin store current and from the real
+        # CLI (#283), with storefront HTTPS: off everywhere (as installed),
+        # on for the default website only, and off for that website only.
         working-directory: module
         env:
           PHP_VERSION: ${{ matrix.php }}
@@ -744,15 +747,42 @@ jobs:
               ('stores', 0, 'web/secure/base_url', 'https://backoffice.example.net/'),
               ('stores', 0, 'web/unsecure/base_url', 'https://backoffice.example.net/'),
               ('stores', 0, 'web/secure/base_link_url', 'https://backoffice.example.net/'),
-              ('stores', 0, 'web/unsecure/base_link_url', 'https://backoffice.example.net/'),
-              ('websites', 1, 'web/secure/use_in_frontend', '1')"
-          docker compose -f tests/sandbox/docker-compose.yml exec -T magento bash -lc '
-            set -euo pipefail
-            cd /var/www/html
-            bin/magento cache:flush
-            php app/code/IronCart/Scan/tests/sandbox/custom-admin-url-integration.php \
-              /var/www/html http://magento.test backoffice.example.net
-          '
+              ('stores', 0, 'web/unsecure/base_link_url', 'https://backoffice.example.net/')"
+          failed=0
+          check_https() {
+            echo "--- $1: storefront HTTPS is $2"
+            docker compose -f tests/sandbox/docker-compose.yml exec -T magento bash -lc '
+              set -euo pipefail
+              cd /var/www/html
+              bin/magento cache:flush > /dev/null
+              php app/code/IronCart/Scan/tests/sandbox/custom-admin-url-integration.php \
+                /var/www/html http://magento.test backoffice.example.net "$1"
+            ' _ "$2" || failed=1
+            docker compose -f tests/sandbox/docker-compose.yml exec -T magento bash -lc '
+              cd /var/www/html && bin/magento ironcart:scan --format=json
+            ' > cli.json
+            python3 - "$2" <<'PY' || failed=1
+          import json, sys
+          findings = json.load(open('cli.json'))['findings']
+          print('CLI finding IDs:', *[f['id'] for f in findings])
+          reported = any(f['title'] == 'HTTPS not enforced for the storefront' for f in findings)
+          ok = reported == (sys.argv[1] == 'off')
+          print('OK:' if ok else '::error::', 'CLI: IC-022', 'reports it' if reported else 'does not report it')
+          sys.exit(not ok)
+          PY
+          }
+          set_https() {
+            docker compose -f tests/sandbox/docker-compose.yml exec -T mariadb mariadb -umagento -pmagento magento -e "
+              REPLACE INTO core_config_data (scope, scope_id, path, value) VALUES
+                ('default', 0, 'web/secure/use_in_frontend', '$1'),
+                ('websites', 1, 'web/secure/use_in_frontend', '$2')"
+          }
+          check_https "as installed" off
+          set_https 0 1
+          check_https "on for the default website only" on
+          set_https 1 0
+          check_https "off for the default website only" off
+          exit "$failed"
 
       - name: Surface sandbox logs on failure
         if: failure()

@@ -11,7 +11,10 @@
  * upload payload and asserts it names the storefront and holds the admin
  * domain nowhere. Sends nothing.
  *
- *   php custom-admin-url-integration.php <magento-root> <storefront-url> <admin-host>
+ *   php custom-admin-url-integration.php <magento-root> <storefront-url> <admin-host> <on|off>
+ *
+ * The last argument is whether the caller turned HTTPS on for the
+ * storefront. IC-022 must report the storefront when it is off (#283).
  *
  * @copyright Copyright (c) Ironcart (https://ironcart.dev)
  * @license   MIT
@@ -29,7 +32,7 @@ use Magento\Store\Model\ScopeInterface;
 use Magento\Store\Model\StoreManager;
 use Magento\Store\Model\StoreManagerInterface;
 
-[, $magentoRoot, $storefrontUrl, $adminHost] = $argv;
+[, $magentoRoot, $storefrontUrl, $adminHost, $storefrontHttps] = $argv;
 require $magentoRoot . '/app/bootstrap.php';
 
 $check = static function (bool $ok, string $message): void {
@@ -55,6 +58,12 @@ $unscoped = (string) $objectManager->get(ScopeConfigInterface::class)
 $check(str_contains($unscoped, $adminHost), "a read without a store code returns the admin domain ({$unscoped})");
 
 $findings = $objectManager->get(CheckRegistry::class)->runAll();
+echo 'Finding IDs: ' . implode(' ', array_column($findings, 'id')) . "\n";
+$config = $objectManager->get(ScopeConfigInterface::class);
+foreach ([['default', null], ['websites', 1], ['stores', 0], ['stores', 1]] as [$scope, $scopeId]) {
+    echo "web/secure/use_in_frontend at {$scope}/" . ($scopeId ?? 0) . ': '
+        . var_export($config->getValue('web/secure/use_in_frontend', $scope, $scopeId), true) . "\n";
+}
 $check(
     !in_array('IC-020', array_column($findings, 'id'), true),
     'IC-020 judged the storefront, a `.test` host it exempts, not the admin domain'
@@ -66,10 +75,11 @@ $check(
     ($byId['IC-021']['unsecure_base_url_scheme'] ?? null) === parse_url($storefrontUrl, PHP_URL_SCHEME),
     'IC-021 judged the storefront base URLs'
 );
-// IC-022: the caller turned storefront HTTPS on for the default website only.
+// IC-022: the storefront's own setting decides, whatever the default is.
+$reported = in_array('HTTPS not enforced for the storefront', array_column($findings, 'title'), true);
 $check(
-    !in_array('HTTPS not enforced for the storefront', array_column($findings, 'title'), true),
-    'IC-022 read the storefront setting of the default website'
+    $reported === ($storefrontHttps === 'off'),
+    "storefront HTTPS is {$storefrontHttps}: IC-022 " . ($reported ? 'reports it' : 'does not report it')
 );
 
 $probedUrl = $objectManager->get(CspProbeRunner::class)->probe()->probedUrl;
