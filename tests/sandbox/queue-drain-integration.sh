@@ -48,7 +48,6 @@ DRAIN_JOB=ironcart_scan_consumer_drain
 IDLE_TICK_TIMEOUT=45
 IDLE_JOB_MAX_SECONDS=10
 SCAN_TICK_TIMEOUT=240
-OVERLAP_SECONDS=25
 OVERLAP_MAX_REQUEUES=2
 failures=0
 
@@ -205,9 +204,10 @@ count_requeue_log_lines() {
     "${COMPOSE[@]}" exec -T magento bash -c 'cat var/log/*.log 2>/dev/null | grep -c "re-publishing message" || true'
 }
 
+# $1 lock provider in use (for the messages), $2 how long the first scan runs.
 overlap_case() {
-    local label="overlapping scans, $1 lock provider" a b messages statuses locks lines requeues status order
-    stall_scans "${OVERLAP_SECONDS}"
+    local label="overlapping scans, $1 lock provider, first scan about $2s" a b messages statuses locks lines requeues status order
+    stall_scans "$2"
     a="$(publish_scan)"
     start_drain "${a}"
     b="$(publish_scan)"
@@ -220,6 +220,8 @@ overlap_case() {
     for _ in $(seq 1 30); do
         status="$(run_status "${b}")"
         case "${status}" in succeeded | failed) break ;; esac
+        # Covers a consumer that stopped at its message limit.
+        tick ironcart_scan "${DRAIN_JOB}" "${SCAN_TICK_TIMEOUT}"
         sleep 2
     done
     requeues=$(($(count_rows queue_message) - messages))
@@ -242,10 +244,12 @@ overlap_case() {
 }
 
 echo "=== 6. two overlapping scans"
-overlap_case db
+overlap_case db 25
 magento setup:config:set -n --lock-provider=file --lock-file-path=/var/www/html/var/ironcart-test-locks
-overlap_case file
+overlap_case file 25
 magento setup:config:set -n --lock-provider=db
+# Longer than ScanRunConsumer::LOCK_WAIT_SECONDS, so one requeue is expected.
+overlap_case db 75
 
 echo "=== 7. scan process killed half way"
 stall_scans 10
