@@ -12,7 +12,9 @@ declare(strict_types=1);
 namespace IronCart\Scan\Test\Unit\Check\Runtime;
 
 use IronCart\Scan\Check\Runtime\HttpsEnforcementCheck;
+use IronCart\Scan\Check\Support\StorefrontStore;
 use IronCart\Scan\Report\Severity;
+use IronCart\Scan\Test\Unit\Check\Support\StoreScopeFixture;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use PHPUnit\Framework\TestCase;
 
@@ -57,6 +59,37 @@ class HttpsEnforcementCheckTest extends TestCase
         $severities = array_column($findings, 'severity');
         $this->assertContains(Severity::CRITICAL, $severities);
         $this->assertContains(Severity::HIGH, $severities);
+    }
+
+    /**
+     * @dataProvider storefrontSettings
+     */
+    public function testStorefrontSettingSavedPerWebsiteIsRead(int $currentStore, string $website, int $expected): void
+    {
+        $stores = new StoreScopeFixture($this->createMock(...), $currentStore, [
+            'default' => [
+                'web/secure/use_in_frontend' => $website === '1' ? '0' : '1',
+                'web/secure/use_in_adminhtml' => '1',
+            ],
+            'websites/1' => ['web/secure/use_in_frontend' => $website],
+        ]);
+
+        $check = new HttpsEnforcementCheck($stores->scopeConfig(), new StorefrontStore($stores->storeManager()));
+
+        $this->assertCount($expected, $check->run());
+    }
+
+    /**
+     * @return array<string, array{int, string, int}> Current store, website value, number of findings.
+     */
+    public static function storefrontSettings(): array
+    {
+        return [
+            'CLI, off for the website' => [StoreScopeFixture::DEFAULT_VIEW, '0', 1],
+            'cron, off for the website' => [StoreScopeFixture::ADMIN, '0', 1],
+            'CLI, on for the website' => [StoreScopeFixture::DEFAULT_VIEW, '1', 0],
+            'cron, on for the website' => [StoreScopeFixture::ADMIN, '1', 0],
+        ];
     }
 
     /**

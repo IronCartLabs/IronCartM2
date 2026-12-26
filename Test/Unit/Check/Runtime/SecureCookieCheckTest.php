@@ -15,7 +15,9 @@ declare(strict_types=1);
 namespace IronCart\Scan\Test\Unit\Check\Runtime;
 
 use IronCart\Scan\Check\Runtime\SecureCookieCheck;
+use IronCart\Scan\Check\Support\StorefrontStore;
 use IronCart\Scan\Report\Severity;
+use IronCart\Scan\Test\Unit\Check\Support\StoreScopeFixture;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use PHPUnit\Framework\TestCase;
 
@@ -139,6 +141,71 @@ class SecureCookieCheckTest extends TestCase
 
         $this->assertNotFalse($serialised);
         $this->assertStringNotContainsString('shop.example.com', $serialised);
+    }
+
+    /**
+     * @dataProvider currentStores
+     */
+    public function testCustomAdminUrlDoesNotHideAnHttpStorefront(int $currentStore): void
+    {
+        // "Use Custom Admin URL" saves the same https:// URL to both paths of
+        // the admin store, which is the current store in a scheduled scan.
+        $findings = $this->runWithScopes($currentStore, [
+            'default' => [
+                'web/unsecure/base_url' => self::HTTP,
+                'web/secure/base_url' => self::HTTP,
+                'web/cookie/cookie_httponly' => '1',
+            ],
+            'stores/0' => [
+                'web/unsecure/base_url' => 'https://backoffice.example.net/',
+                'web/secure/base_url' => 'https://backoffice.example.net/',
+            ],
+        ]);
+
+        $this->assertCount(1, $findings);
+        $this->assertSame(Severity::HIGH, $findings[0]['severity']);
+        $this->assertSame('http', $findings[0]['evidence']['unsecure_base_url_scheme']);
+    }
+
+    /**
+     * @dataProvider currentStores
+     */
+    public function testHttpOnlySavedPerWebsiteIsRead(int $currentStore): void
+    {
+        $findings = $this->runWithScopes($currentStore, [
+            'default' => [
+                'web/unsecure/base_url' => self::HTTPS,
+                'web/secure/base_url' => self::HTTPS,
+                'web/cookie/cookie_httponly' => '1',
+            ],
+            'websites/1' => ['web/cookie/cookie_httponly' => '0'],
+        ]);
+
+        $this->assertCount(1, $findings);
+        $this->assertFalse($findings[0]['evidence']['web/cookie/cookie_httponly']);
+    }
+
+    /**
+     * @return array<string, array{int}>
+     */
+    public static function currentStores(): array
+    {
+        return [
+            'CLI' => [StoreScopeFixture::DEFAULT_VIEW],
+            'cron' => [StoreScopeFixture::ADMIN],
+        ];
+    }
+
+    /**
+     * @param array<string, array<string, string>> $config
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function runWithScopes(int $currentStore, array $config): array
+    {
+        $stores = new StoreScopeFixture($this->createMock(...), $currentStore, $config);
+
+        return (new SecureCookieCheck($stores->scopeConfig(), new StorefrontStore($stores->storeManager())))->run();
     }
 
     private function config(bool $httpOnly, ?string $unsecureUrl, ?string $secureUrl): ScopeConfigInterface
