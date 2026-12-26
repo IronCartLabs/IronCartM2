@@ -17,6 +17,15 @@
  / Operators who want to bound throughput can override via env.php or
  / pass the `max-messages` flag on the explicit `queue:consumers:start` call.
  /
+ / `maxIdleTime` (seconds, must be above 0) makes a consumer that was
+ / started with a message limit stop when the queue has been empty that
+ / long. Without it Magento's consumer waits for a message forever, which
+ / kept the module's every-minute drain job running until somebody queued
+ / a scan (IronCartLabs/IronCartM2#249). It applies to the drain job, to
+ / core's `consumers_runner`, and to a supervisor started with
+ / `max-messages`. A supervisor started without `max-messages` ignores it
+ / and keeps waiting, as before.
+ /
  / IronCartLabs/IronCartM2#155 — the handler
  / (`IronCart\Scan\Model\ScanRunConsumer::process`) takes the
  / `ironcart_scan_consumer_drain` named lock with a 0s try-lock as its
@@ -32,5 +41,6 @@
     <consumer name="ironcartScanRunConsumer"
               queue="ironcart.scan.run.queue"
               connection="db"
+              maxIdleTime="1"
               handler="IronCart\Scan\Model\ScanRunConsumer::process"/>
 </config>
