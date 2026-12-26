@@ -33,6 +33,7 @@ namespace IronCart\Scan\Test\Unit\Check\Upload;
 
 use IronCart\Scan\Check\Admin\AdminUserInventoryCheck;
 use IronCart\Scan\Check\AdminAudit\RecentActionsCheck;
+use IronCart\Scan\Check\Cve\ComposerCveCheck;
 use IronCart\Scan\Check\PatchLevel\ComposerLockReader;
 use IronCart\Scan\Check\ScanSession;
 use IronCart\Scan\Check\Support\StorefrontStore;
@@ -41,12 +42,14 @@ use IronCart\Scan\Check\Upload\UploadPiiGuard;
 use IronCart\Scan\Model\ModuleVersion;
 use IronCart\Scan\Report\Severity;
 use IronCart\Scan\Test\Unit\Check\Admin\Fixture\StubUserCollection;
+use IronCart\Scan\Test\Unit\Check\Cve\FakeCveProxyClient;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\App\ProductMetadataInterface;
 use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\DataObject;
 use Magento\Framework\DB\Adapter\AdapterInterface;
 use Magento\Framework\DB\Select;
+use Magento\Framework\Module\ModuleListInterface;
 use Magento\Framework\Stdlib\DateTime\DateTime;
 use Magento\User\Model\ResourceModel\User\CollectionFactory;
 use PHPUnit\Framework\TestCase;
@@ -299,6 +302,35 @@ class UploadPiiGuardTest extends TestCase
                 )
             );
         }
+    }
+
+    public function testNamesOfUncheckedPackagesStayInTheLocalReport(): void
+    {
+        $lock = (string) tempnam(sys_get_temp_dir(), 'ironcart-guard-');
+        file_put_contents($lock, json_encode(['packages' => [
+            ['name' => 'acme/client-project', 'version' => 'dev-feature/x'],
+            ['name' => 'vendor/pkg', 'version' => '1.0.0'],
+        ]], JSON_THROW_ON_ERROR));
+        $findings = (new ComposerCveCheck(
+            new ComposerLockReader($lock),
+            new FakeCveProxyClient([['findings' => [
+                ['package' => 'vendor/pkg', 'advisory_id' => 'CVE-2099-0001', 'severity' => 'high'],
+            ]]]),
+            $this->createConfiguredMock(ScopeConfigInterface::class, ['isSetFlag' => true]),
+            $this->createMock(ModuleListInterface::class)
+        ))->run();
+        unlink($lock);
+
+        self::assertSame(['IC-060', 'IC-061'], array_column($findings, 'id'));
+        self::assertSame(['acme/client-project'], $findings[1]['evidence']['packages']);
+
+        $uploaded = $this->builder()->build($findings)['findings'];
+
+        self::assertStringNotContainsString('client-project', json_encode($uploaded, JSON_THROW_ON_ERROR));
+        self::assertSame(1, $uploaded[1]['evidence']['packages_not_checked']);
+        self::assertSame('incomplete', $uploaded[1]['evidence']['status']);
+        // An advisory names its package in the upload, as it always has.
+        self::assertSame('vendor/pkg', $uploaded[0]['evidence']['package']);
     }
 
     public function testUsernamesARealCheckReportsLocallyAreAbsentFromThePayload(): void

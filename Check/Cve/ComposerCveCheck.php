@@ -19,6 +19,10 @@
  * Failure mode: any error (host-check refusal, curl transport, non-2xx,
  * JSON parse) emits ONE informational IC-061 finding ("OSV cross-
  * reference unavailable") and returns — the rest of the scan continues.
+ * A 200 from the proxy is always complete; when it could not look up every
+ * package it answers 503 (IronCartWeb#1716). Packages this check cannot send
+ * and rows it cannot read add an IC-061 "incomplete" finding, so a partial
+ * result never looks clean.
  *
  * Severity is computed from the CVSS v3 base score the proxy returns:
  *
@@ -91,6 +95,24 @@ class ComposerCveCheck implements CheckInterface
     private const MODULE_NAME = 'IronCart_Scan';
 
     /**
+     * Versions the proxy accepts. One it does not accept, such as the
+     * branch install `dev-feature/x`, makes it refuse the whole request.
+     */
+    private const VERSION_PATTERN = '/^[A-Za-z0-9._+-]{1,64}$/D';
+
+    private const ADVISORY_ID_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/D';
+
+    private const REMEDIATION_URL_PATTERN = '~^https://ironcart\.dev/[A-Za-z0-9._/?&=%#:-]{0,500}$~D';
+
+    private const MAX_SUMMARY_LENGTH = 500;
+
+    /**
+     * How many unchecked packages the IC-061 evidence names. The count is
+     * always complete.
+     */
+    private const MAX_NAMED_PACKAGES = 20;
+
+    /**
      * Severity thresholds keyed by lower-bound CVSS v3 base score.
      * Ordered worst-first.
      *
@@ -140,11 +162,17 @@ class ComposerCveCheck implements CheckInterface
             return [];
         }
 
-        $batches = $this->chunkPackages($packages);
+        $accepted = array_filter(
+            $packages,
+            static fn (string $version): bool => preg_match(self::VERSION_PATTERN, $version) === 1
+        );
+        $notChecked = array_map('strval', array_keys(array_diff_key($packages, $accepted)));
+        $unreadable = 0;
+
         $userAgent = $this->userAgent();
         $findings = [];
 
-        foreach ($batches as $batch) {
+        foreach ($accepted === [] ? [] : $this->chunkPackages($accepted) as $batch) {
             $payload = [
                 'schema_version' => self::SCHEMA_VERSION,
                 'source' => sprintf('ironcart-magento-scan/%s', $this->moduleVersion()),
@@ -162,16 +190,28 @@ class ComposerCveCheck implements CheckInterface
             }
 
             $rawFindings = $response['findings'] ?? null;
-            if (!is_array($rawFindings)) {
+            if (!is_array($rawFindings) || !array_is_list($rawFindings)) {
                 return [$this->fallbackFinding('unexpected response shape (no findings array)')];
             }
 
+            // The proxy answers with lower-case package names.
+            $sent = [];
+            foreach ($batch as $package) {
+                $sent[strtolower($package['name'])] = $package;
+            }
+
             foreach ($rawFindings as $raw) {
-                $finding = $this->normaliseFinding($raw);
+                $finding = $this->normaliseFinding($raw, $sent);
                 if ($finding !== null) {
                     $findings[] = $finding;
+                } else {
+                    $unreadable++;
                 }
             }
+        }
+
+        if ($notChecked !== [] || $unreadable > 0) {
+            $findings[] = $this->incompleteFinding($notChecked, $unreadable);
         }
 
         return $findings;
@@ -200,27 +240,29 @@ class ComposerCveCheck implements CheckInterface
     {
         $flat = [];
         foreach ($packages as $name => $version) {
-            $flat[] = ['name' => $name, 'version' => $version];
+            // The proxy lower-cases names and refuses a request that
+            // holds one package in two versions.
+            $flat[strtolower((string) $name)] = ['name' => $name, 'version' => $version];
         }
 
         if (count($flat) <= self::BATCH_THRESHOLD) {
-            return [$flat];
+            return [array_values($flat)];
         }
 
-        $chunks = array_chunk($flat, self::BATCH_SIZE);
-        // array_chunk preserves keys on inner arrays but produces a
-        // list of lists, which is exactly what we want. The outer
-        // numeric reindex is implicit.
-        return array_values($chunks);
+        return array_chunk($flat, self::BATCH_SIZE);
     }
 
     /**
      * Coerce one proxy `findings[]` row into the canonical v0 finding
-     * shape. Returns null if the row is missing required fields — we
-     * silently drop malformed rows rather than failing the whole batch
-     * because the proxy's contract may grow new fields over time.
+     * shape. Returns null for a row that names no package we sent or no
+     * usable advisory ID; the caller counts those and reports them.
      *
-     * @param mixed $raw
+     * The advisory text comes from third parties and ends up in a
+     * terminal, a JSON file and the admin grid. The package and version
+     * are taken from our own lockfile, and the rest is checked here.
+     *
+     * @param mixed                                             $raw
+     * @param array<string, array{name:string, version:string}> $sent
      *
      * @return array{
      *     id:string,
@@ -230,49 +272,72 @@ class ComposerCveCheck implements CheckInterface
      *     remediation_url:string
      * }|null
      */
-    private function normaliseFinding(mixed $raw): ?array
+    private function normaliseFinding(mixed $raw, array $sent): ?array
     {
-        if (!is_array($raw)) {
+        $package = $this->sentPackage($raw, $sent);
+        $advisoryId = $raw['advisory_id'] ?? null;
+        if ($package === null || !self::matches(self::ADVISORY_ID_PATTERN, $advisoryId)) {
             return null;
         }
 
-        $package = isset($raw['package']) && is_string($raw['package']) ? $raw['package'] : '';
-        $version = isset($raw['version']) && is_string($raw['version']) ? $raw['version'] : '';
-        $advisoryId = isset($raw['advisory_id']) && is_string($raw['advisory_id'])
-            ? $raw['advisory_id']
-            : '';
-
-        if ($package === '' || $advisoryId === '') {
-            return null;
+        $cvssScore = self::cvssOrNull($raw['cvss_score'] ?? null);
+        $declared = is_string($raw['severity'] ?? null) ? strtolower(trim($raw['severity'])) : '';
+        if (!Severity::isValid($declared)) {
+            $declared = '';
         }
-
-        $summary = isset($raw['summary']) && is_string($raw['summary']) ? $raw['summary'] : '';
-        $cvssScore = self::numericOrNull($raw['cvss_score'] ?? null);
-        $declared = isset($raw['severity']) && is_string($raw['severity'])
-            ? strtolower(trim($raw['severity']))
-            : '';
 
         $severity = $this->resolveSeverity($cvssScore, $declared);
 
-        $remediationUrl = isset($raw['remediation_url']) && is_string($raw['remediation_url'])
-            && $raw['remediation_url'] !== ''
-            ? $raw['remediation_url']
-            : self::REMEDIATION_URL_BASE . '#' . rawurlencode($advisoryId);
+        $remediationUrl = $raw['remediation_url'] ?? null;
+        if (!self::matches(self::REMEDIATION_URL_PATTERN, $remediationUrl)) {
+            $remediationUrl = self::REMEDIATION_URL_BASE . '#' . rawurlencode($advisoryId);
+        }
 
         return [
             'id' => self::ID,
-            'title' => sprintf('%s — %s', $package, $advisoryId),
+            'title' => sprintf('%s — %s', $package['name'], $advisoryId),
             'severity' => $severity,
             'evidence' => [
-                'package' => $package,
-                'installed_version' => $version,
+                'package' => $package['name'],
+                'installed_version' => $package['version'],
                 'advisory_id' => $advisoryId,
-                'summary' => $summary,
+                'summary' => self::plainText($raw['summary'] ?? null),
                 'cvss_score' => $cvssScore,
                 'declared_severity' => $declared !== '' ? $declared : null,
             ],
             'remediation_url' => $remediationUrl,
         ];
+    }
+
+    /**
+     * The package of ours that a response row is about, if any.
+     *
+     * @param mixed                                             $raw
+     * @param array<string, array{name:string, version:string}> $sent
+     *
+     * @return array{name:string, version:string}|null
+     */
+    private function sentPackage(mixed $raw, array $sent): ?array
+    {
+        $name = is_array($raw) ? ($raw['package'] ?? null) : null;
+
+        return is_string($name) ? ($sent[strtolower($name)] ?? null) : null;
+    }
+
+    private static function matches(string $pattern, mixed $value): bool
+    {
+        return is_string($value) && preg_match($pattern, $value) === 1;
+    }
+
+    /**
+     * One line without control or formatting characters (escape sequences,
+     * text direction overrides), cut to a fixed length.
+     */
+    private static function plainText(mixed $value): string
+    {
+        $text = is_string($value) ? (string) preg_replace('/[\p{Cc}\p{Cf}\s]+/u', ' ', $value) : '';
+
+        return mb_substr(trim($text), 0, self::MAX_SUMMARY_LENGTH);
     }
 
     /**
@@ -298,15 +363,15 @@ class ComposerCveCheck implements CheckInterface
         return Severity::MEDIUM;
     }
 
-    private static function numericOrNull(mixed $value): ?float
+    /**
+     * A base score from 0 to 10. Anything else is no score; an infinite
+     * number would also make the JSON report impossible to write.
+     */
+    private static function cvssOrNull(mixed $value): ?float
     {
-        if (is_int($value) || is_float($value)) {
-            return (float) $value;
-        }
-        if (is_string($value) && is_numeric($value)) {
-            return (float) $value;
-        }
-        return null;
+        $score = is_numeric($value) ? (float) $value : -1.0;
+
+        return $score >= 0.0 && $score <= 10.0 ? $score : null;
     }
 
     /**
@@ -321,6 +386,30 @@ class ComposerCveCheck implements CheckInterface
             'evidence' => [
                 'status' => 'unavailable',
                 'reason' => $reason,
+                'proxy_url' => self::PROXY_URL,
+            ],
+            'remediation_url' => self::FALLBACK_REMEDIATION_URL,
+        ];
+    }
+
+    /**
+     * Build the IC-061 finding for a lookup that covered only some packages.
+     *
+     * @param list<string> $notChecked Names of packages that were not sent.
+     * @param int          $unreadable Response rows this check could not use.
+     */
+    private function incompleteFinding(array $notChecked, int $unreadable): array
+    {
+        return [
+            'id' => self::FALLBACK_ID,
+            'title' => 'OSV cross-reference incomplete',
+            'severity' => Severity::LOW,
+            'evidence' => [
+                'status' => 'incomplete',
+                'reason' => 'some packages were not checked for known advisories',
+                'packages_not_checked' => count($notChecked),
+                'packages' => array_slice($notChecked, 0, self::MAX_NAMED_PACKAGES),
+                'unreadable_answers' => $unreadable,
                 'proxy_url' => self::PROXY_URL,
             ],
             'remediation_url' => self::FALLBACK_REMEDIATION_URL,
