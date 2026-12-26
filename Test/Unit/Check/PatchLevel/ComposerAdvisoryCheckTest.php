@@ -313,8 +313,9 @@ class ComposerAdvisoryCheckTest extends TestCase
     }
 
     /**
-     * IC-003 and IC-004 report these CVEs from the patched files. A snapshot
-     * entry would report them twice and would also flag patched stores (#261).
+     * IC-003, IC-004 and IC-005 report these CVEs from the patched files. A
+     * snapshot entry would report them twice and would also flag patched
+     * stores (#261).
      */
     public function testBundledSnapshotLeavesPatchFileCvesToTheSignatureChecks(): void
     {
@@ -326,6 +327,7 @@ class ComposerAdvisoryCheckTest extends TestCase
             foreach ($findings as $finding) {
                 self::assertNotContains('CVE-2026-75650', $finding['evidence']['aliases']);
                 self::assertNotContains('CVE-2026-48356', $finding['evidence']['aliases']);
+                self::assertNotContains('CVE-2026-71362', $finding['evidence']['aliases']);
             }
         }
         // Proves the metapackage is matched at all, so the loop is not vacuous.

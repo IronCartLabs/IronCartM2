@@ -38,6 +38,8 @@
                 <item name="IC-003" xsi:type="object">IronCart\Scan\Check\PatchLevel\Cve202675650HotfixCheck</item>
                 <!-- CVE-2026-48356 / APSB26-73 July 2026 isolated patch file signature (#261) -->
                 <item name="IC-004" xsi:type="object">IronCart\Scan\Check\PatchLevel\Cve202648356PatchCheck</item>
+                <!-- CVE-2026-71362 / APSB26-92 August 2026 isolated patch file signature (#300) -->
+                <item name="IC-005" xsi:type="object">IronCart\Scan\Check\PatchLevel\Cve202671362PatchCheck</item>
                 <!-- Operational health check pack (#7) -->
                 <item name="IC-040" xsi:type="object">IronCart\Scan\Check\Operational\IndexerStateCheck</item>
                 <item name="IC-041" xsi:type="object">IronCart\Scan\Check\Operational\CronLastRunCheck</item>

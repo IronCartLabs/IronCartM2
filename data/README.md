@@ -143,7 +143,7 @@ maintainers refresh the snapshot by hand:
    `-pN` release) have no `fixed` Composer version. An entry here reports
    every store on the version, patched or not. When such an advisory
    appears in OSV, either keep it, or add a file-signature check like
-   IC-003 / IC-004 and list the advisory as an exception above. Do not
+   IC-003 / IC-004 / IC-005 and list the advisory as an exception above. Do not
    drop it without a check that reports it.
 4. **Carry over or replace vendor-bulletin entries** (`id` starting with
    `APSB`; see above). They are not in the OSV dump, so copy them from the
