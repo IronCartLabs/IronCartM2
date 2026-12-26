@@ -5,8 +5,9 @@
  *
  * Flags the admin URL frontname when left at the Magento default (`admin`),
  * which makes the backend trivially discoverable for credential-stuffing and
- * brute-force traffic. A custom frontname is rendered as an informational
- * finding so the report still surfaces the configured value.
+ * brute-force traffic. A custom frontname is reported as an informational
+ * finding without its value: evidence is uploaded with `--upload` and shown
+ * in shared reports, and base URL plus frontname is the admin login address.
  *
  * Resolves the frontname the way Magento does in
  * `Magento\Backend\App\Area\FrontNameResolver::getFrontName()` (identical in
@@ -99,17 +100,23 @@ class AdminUrlFrontnameCheck implements CheckInterface
         $frontname = trim($frontname);
         $isDefault = ($frontname === self::DEFAULT_FRONTNAME);
 
+        $evidence = [
+            'is_default' => $isDefault,
+            'source' => $source,
+        ];
+        if ($isDefault) {
+            // Only the well-known default is ever recorded. A customised
+            // frontname must not appear anywhere in the finding.
+            $evidence = ['frontname' => self::DEFAULT_FRONTNAME] + $evidence;
+        }
+
         return [[
             'id' => self::ID,
             'title' => $isDefault
                 ? 'Admin URL frontname is the default ("admin")'
                 : 'Admin URL frontname is customised',
             'severity' => $isDefault ? Severity::HIGH : Severity::INFO,
-            'evidence' => [
-                'frontname' => $frontname,
-                'is_default' => $isDefault,
-                'source' => $source,
-            ],
+            'evidence' => $evidence,
             'remediation_url' => self::REMEDIATION_URL,
         ]];
     }

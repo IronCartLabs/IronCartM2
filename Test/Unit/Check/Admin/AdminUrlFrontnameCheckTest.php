@@ -51,7 +51,7 @@ class AdminUrlFrontnameCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::INFO, $findings[0]['severity']);
         $this->assertFalse($findings[0]['evidence']['is_default']);
-        $this->assertSame('admin_x7k2p9', $findings[0]['evidence']['frontname']);
+        $this->assertArrayNotHasKey('frontname', $findings[0]['evidence']);
         $this->assertSame(AdminUrlFrontnameCheck::SOURCE_ENV_PHP, $findings[0]['evidence']['source']);
     }
 
@@ -67,7 +67,7 @@ class AdminUrlFrontnameCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::INFO, $findings[0]['severity']);
         $this->assertFalse($findings[0]['evidence']['is_default']);
-        $this->assertSame('backoffice-9f2a', $findings[0]['evidence']['frontname']);
+        $this->assertArrayNotHasKey('frontname', $findings[0]['evidence']);
         $this->assertSame(AdminUrlFrontnameCheck::SOURCE_CUSTOM_PATH, $findings[0]['evidence']['source']);
     }
 
@@ -98,6 +98,45 @@ class AdminUrlFrontnameCheckTest extends TestCase
 
         $this->assertSame(Severity::HIGH, $findings[0]['severity']);
         $this->assertSame('admin', $findings[0]['evidence']['frontname']);
+    }
+
+    /**
+     * Findings are uploaded and shown in shared reports, so a customised
+     * admin path must not appear in any field, whether or not it is the
+     * one Magento currently serves.
+     *
+     * @dataProvider customisedFrontnames
+     */
+    public function testCustomisedFrontnameAppearsNowhereInTheFinding(
+        bool $useCustom,
+        ?string $customPath,
+        ?string $envFrontname,
+        string $secret
+    ): void {
+        $check = new AdminUrlFrontnameCheck(
+            $this->scopeConfig($useCustom, $customPath),
+            $this->deploymentConfig($envFrontname)
+        );
+
+        $findings = $check->run();
+
+        $this->assertCount(1, $findings);
+        $this->assertStringNotContainsString($secret, json_encode($findings, JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * @return array<string, array{bool, ?string, ?string, string}>
+     */
+    public static function customisedFrontnames(): array
+    {
+        return [
+            'env.php in use' => [false, null, 'admin_x7k2p9', 'x7k2p9'],
+            'custom_path in use' => [true, 'backoffice-9f2a', 'admin', '9f2a'],
+            'custom_path in use, env.php also customised' => [true, 'backoffice-9f2a', 'admin_x7k2p9', 'x7k2p9'],
+            'custom_path stored but switched off' => [false, 'backoffice-9f2a', 'admin', '9f2a'],
+            'custom_path is admin, env.php customised' => [true, 'admin', 'admin_x7k2p9', 'x7k2p9'],
+            'custom_path empty, env.php customised' => [true, '', 'admin_x7k2p9', 'x7k2p9'],
+        ];
     }
 
     public function testMissingEnvPhpFrontnameIsReportedAsNotChecked(): void
