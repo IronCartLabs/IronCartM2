@@ -343,8 +343,7 @@ Whichever layer wins, the license blob is run through the same
 skew). There is no "less-strict-because-it-came-from-CLI" mode. A
 malformed or expired CLI / env blob fails verification exactly like a
 malformed admin-config one — the upload payload simply omits the
-`license_blob` field and the operator sees the existing free-tier
-upgrade nag.
+`license_blob` field.
 
 ## Disabling
 

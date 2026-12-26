@@ -103,7 +103,11 @@ class UploadFlagTest extends TestCase
 
         self::assertSame(ScanCommand::EXIT_OK, $exit);
         self::assertCount(1, $client->invocations);
-        self::assertStringContainsString('https://ironcart.dev/scan/abc', $tester->getDisplay());
+        self::assertStringEndsWith(
+            "Scan uploaded: https://ironcart.dev/scan/abc\n",
+            $tester->getDisplay(true),
+            'Nothing may follow the report link after a successful upload'
+        );
     }
 
     public function testUpload401DoesNotLeakResponseBody(): void

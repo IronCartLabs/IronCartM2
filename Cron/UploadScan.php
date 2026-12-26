@@ -45,7 +45,6 @@ declare(strict_types=1);
 
 namespace IronCart\Scan\Cron;
 
-use IronCart\Scan\Check\License\UpgradeNagEmitter;
 use IronCart\Scan\Check\Upload\UploadRunner;
 use IronCart\Scan\Check\Upload\UploadRunnerOutcome;
 use IronCart\Scan\Model\ScanEngineRunner;
@@ -92,8 +91,7 @@ class UploadScan
         private readonly ScopeConfigInterface $scopeConfig,
         private readonly ScanEngineRunner $scanEngineRunner,
         private readonly UploadRunner $uploadRunner,
-        private readonly LoggerInterface $logger,
-        private readonly ?UpgradeNagEmitter $upgradeNagEmitter = null
+        private readonly LoggerInterface $logger
     ) {
     }
 
@@ -161,8 +159,7 @@ class UploadScan
                     // the scan ran and nothing was sent. Say so; this
                     // used to log "cron upload succeeded". The run is
                     // not an error (the cron_schedule row stays
-                    // `success`), and no upgrade notice is pushed
-                    // because no upload happened.
+                    // `success`).
                     $this->logger->warning(
                         'IronCart_Scan: cron scan ran but the upload was skipped — Scan Upload is disabled '
                         . '(ironcart_scan/upload/enabled or IRONCART_SCAN_UPLOAD_ENABLED). Nothing was sent '
@@ -181,15 +178,6 @@ class UploadScan
                         'IronCart_Scan: cron upload succeeded (no view_url returned).'
                     );
                 }
-                // #104 — surface the free-tier Pro upgrade nag in the
-                // adminhtml notification dropdown after a successful
-                // unlicensed upload. Cron is the canonical admin-
-                // triggered upload path (the "Run scan now" button
-                // only enqueues into the DB queue and never uploads),
-                // so this is where the AC's "Magento admin notice"
-                // requirement is satisfied. Suppressed entirely when
-                // a license blob is configured.
-                $this->upgradeNagEmitter?->pushAdminNotice();
                 return;
 
             case UploadRunnerOutcome::EXIT_QUOTA_EXCEEDED:

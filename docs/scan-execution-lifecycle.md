@@ -131,7 +131,7 @@ forked lifecycles, intentional drift, no abstraction.
      |
      v
   handleOutcome():
-    OK         -> log success + (free-tier) push admin upgrade nag
+    OK         -> log success
     402        -> log + throw (cron_schedule row marked `error`)
     other err  -> log + throw (cron_schedule row marked `error`)
 ```

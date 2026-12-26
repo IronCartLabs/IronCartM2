@@ -25,7 +25,6 @@ declare(strict_types=1);
 
 namespace IronCart\Scan\Console\Command;
 
-use IronCart\Scan\Check\License\UpgradeNagEmitter;
 use IronCart\Scan\Check\ScanSession;
 use IronCart\Scan\Check\Upload\UploadRunner;
 use IronCart\Scan\Check\Upload\UploadRunnerOutcome;
@@ -74,7 +73,6 @@ class ScanCommand extends Command
         private readonly ReportRenderer $reportRenderer,
         private readonly ScanSession $session,
         private readonly UploadRunner $uploadRunner,
-        private readonly ?UpgradeNagEmitter $upgradeNagEmitter = null,
         ?string $name = null
     ) {
         parent::__construct($name);
@@ -253,18 +251,6 @@ class ScanCommand extends Command
         }
 
         if ($outcome->exitCode === UploadRunnerOutcome::EXIT_OK) {
-            // #104 — free-tier Pro upgrade nag. Only the success path
-            // gets the nag; the 402 (`EXIT_QUOTA_EXCEEDED`) free-cap-
-            // reached path already prints its own upgrade message via
-            // the runner's stderr and would otherwise double-nag the
-            // operator. Suppressed entirely when a license blob is
-            // configured (regardless of whether it verifies — see
-            // {@see UpgradeNagEmitter} class docblock).
-            $nag = $this->upgradeNagEmitter?->cliMessage();
-            if ($nag !== null) {
-                $output->writeln($nag);
-            }
-
             return self::EXIT_OK;
         }
 
