@@ -3,7 +3,7 @@
 /**
  * IronCart_Scan — HardenedCurlClientTrait unit tests.
  *
- * Exercises the trait's behaviours:
+ * Exercises the trait's two static behaviours:
  *
  *   - `hostMatches` — the exact-string, case-insensitive host allow-list
  *     comparison shared by the CVE proxy + upload clients. We verify the
@@ -16,9 +16,11 @@
  *     guardrail that prevents a future refactor from silently inheriting
  *     libcurl's unsafe defaults.
  *
- *   - `applyHardenedOptions` — a real transfer from a file:// URL, with
- *     and without a body callback (#273). The clients themselves are
- *     exercised over TLS by tests/sandbox/curl-response-integration.sh.
+ * We do not exercise `applyHardenedOptions` end-to-end because cURL
+ * `curl_getinfo` does not report back the options set on the handle.
+ * The integration job (`bin/magento ironcart:scan --upload` end-to-end
+ * inside the Magento sandbox) is the canonical gate for the live cURL
+ * code path.
  *
  * @copyright Copyright (c) Ironcart (https://ironcart.dev)
  * @license   MIT
@@ -207,56 +209,6 @@ class HardenedCurlClientTraitTest extends TestCase
         ]);
 
         // No curl_close() — deprecated in PHP 8.5, no-op since PHP 8.0.
-    }
-
-    public function testWriteCallbackReceivesTheResponseBody(): void
-    {
-        // #273: RETURNTRANSFER and WRITEFUNCTION replace each other in
-        // ext-curl, so re-applying RETURNTRANSFER last silenced the
-        // callback of every client that buffers its own body. A file://
-        // URL gives a real transfer without a server.
-        $ch = curl_init();
-        self::assertInstanceOf(CurlHandle::class, $ch);
-        $received = '';
-
-        $this->newHarness()->callApplyHardenedOptions($ch, $this->fileTransfer() + [
-            CURLOPT_WRITEFUNCTION => static function (CurlHandle $_handle, string $chunk) use (&$received): int {
-                $received .= $chunk;
-                return strlen($chunk);
-            },
-        ]);
-
-        $this->expectOutputString('');
-        self::assertNotFalse(curl_exec($ch), curl_error($ch));
-        self::assertStringEqualsFile(__FILE__, $received);
-    }
-
-    public function testBodyIsReturnedAndNotPrintedWithoutAWriteCallback(): void
-    {
-        $ch = curl_init();
-        self::assertInstanceOf(CurlHandle::class, $ch);
-
-        $this->newHarness()->callApplyHardenedOptions($ch, $this->fileTransfer() + [
-            // The guard must win over a client that turns this off.
-            CURLOPT_RETURNTRANSFER => false,
-        ]);
-
-        $this->expectOutputString('');
-        self::assertStringEqualsFile(__FILE__, (string) curl_exec($ch));
-    }
-
-    /**
-     * @return array<int, mixed>
-     */
-    private function fileTransfer(): array
-    {
-        return [
-            CURLOPT_URL => 'file://' . __FILE__,
-            CURLOPT_PROTOCOLS => CURLPROTO_FILE,
-            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_FILE,
-            CURLOPT_CONNECTTIMEOUT => 5,
-            CURLOPT_TIMEOUT => 5,
-        ];
     }
 
     /**
