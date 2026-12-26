@@ -252,6 +252,81 @@ class ComposerAdvisoryCheckTest extends TestCase
     }
 
     /**
+     * Runs against the bundled snapshot, so it fails if a refresh drops the
+     * APSB26-237 entries or adds an OSV duplicate for the same package (#256).
+     *
+     * @dataProvider apsb26237Packages
+     */
+    public function testBundledSnapshotReportsApsb26237Package(
+        string $package,
+        string $lastAffected,
+        string $fixed
+    ): void {
+        $findings = $this->runBundled([['name' => $package, 'version' => $lastAffected]]);
+
+        self::assertCount(1, $findings);
+        self::assertSame(Severity::MEDIUM, $findings[0]['severity']);
+
+        $evidence = $findings[0]['evidence'];
+        self::assertSame($package, $evidence['package']);
+        self::assertSame('APSB26-237', $evidence['advisory_id']);
+        self::assertSame('medium', $evidence['declared_severity']);
+        self::assertSame([$fixed], $evidence['fixed_in']);
+        self::assertSame(
+            'https://www.adobe.com/trust/security/products/commerce/apsb26-237.html',
+            $evidence['reference_url']
+        );
+        // Adobe has not published which CVE affects which package.
+        self::assertSame([], $evidence['aliases']);
+        self::assertStringContainsString('does not say which CVE affects which package', $evidence['summary']);
+        self::assertStringContainsString('Add Secret Key to URLs', $evidence['summary']);
+
+        self::assertSame([], $this->runBundled([['name' => $package, 'version' => $fixed]]));
+    }
+
+    /**
+     * @return array<string,array{string,string,string}>
+     */
+    public static function apsb26237Packages(): array
+    {
+        return [
+            'services-id' => ['magento/services-id', '3.3.5', '3.3.7'],
+            'services-connector' => ['magento/services-connector', '1.3.8', '1.3.9'],
+            'graph-ql-bff' => ['magento/graph-ql-bff', '1.0.5', '1.0.6'],
+            'aco-exporter' => ['adobe-commerce/module-commerce-aco-exporter', '1.2.1', '1.2.2'],
+            'saas-common' => ['magento/module-saas-common', '103.6.1', '103.6.2'],
+        ];
+    }
+
+    /**
+     * Adobe lists 3.3.5 and earlier as affected and 3.3.7 as fixed. It says
+     * nothing about 3.3.6, so IC-002 must not call that version affected.
+     */
+    public function testBundledSnapshotDoesNotReportServicesIdVersionAdobeDoesNotList(): void
+    {
+        self::assertSame([], $this->runBundled([['name' => 'magento/services-id', 'version' => '3.3.6']]));
+    }
+
+    public function testBundledSnapshotGivesNoFindingWhenApsb26237PackagesAreAbsent(): void
+    {
+        self::assertSame([], $this->runBundled([['name' => 'vendor/unrelated', 'version' => '1.0.0']]));
+    }
+
+    /**
+     * Run IC-002 with the shipped `data/osv-magento.json`, dated within 30
+     * days of APSB26-237 so age grading does not raise the severity.
+     *
+     * @param list<array{name:string,version:string}> $packages
+     * @return list<array<string,mixed>>
+     */
+    private function runBundled(array $packages): array
+    {
+        $lock = $this->writeJson(['packages' => $packages]);
+
+        return $this->makeCheck($lock, OsvSnapshotLoader::defaultPath(), '2026-12-26')->run();
+    }
+
+    /**
      * @param array<string,mixed> $payload
      */
     private function writeJson(array $payload): string
