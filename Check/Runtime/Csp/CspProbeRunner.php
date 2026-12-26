@@ -10,7 +10,7 @@
  *
  * Responsibilities:
  *
- *   1. Resolve the configured base URL via {@see StoreManagerInterface}.
+ *   1. Resolve the storefront base URL via {@see StorefrontStore}.
  *   2. Detect Magento's untouched `http://example.com/` default and
  *      record `'unconfigured-base-url'` as the skip reason — this is
  *      what IC-085 keys off.
@@ -31,9 +31,9 @@ declare(strict_types=1);
 
 namespace IronCart\Scan\Check\Runtime\Csp;
 
+use IronCart\Scan\Check\Support\StorefrontStore;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Framework\Module\ModuleListInterface;
-use Magento\Store\Model\StoreManagerInterface;
 
 /**
  * Coordinates the single HEAD probe shared by the IC-08x check pack.
@@ -58,7 +58,7 @@ class CspProbeRunner
     private ?CspProbeResult $cached = null;
 
     public function __construct(
-        private readonly StoreManagerInterface $storeManager,
+        private readonly StorefrontStore $storefrontStore,
         private readonly ModuleListInterface $moduleList,
         private readonly CspProbeClient $client
     ) {
@@ -113,12 +113,12 @@ class CspProbeRunner
     }
 
     /**
-     * Resolve the current store's base URL.
+     * Resolve the storefront's base URL.
      */
     private function resolveBaseUrl(): ?string
     {
         try {
-            $store = $this->storeManager->getStore();
+            $store = $this->storefrontStore->get();
         } catch (NoSuchEntityException) {
             return null;
         } catch (\Throwable) {

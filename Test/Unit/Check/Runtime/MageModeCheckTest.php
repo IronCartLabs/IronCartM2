@@ -13,8 +13,9 @@ namespace IronCart\Scan\Test\Unit\Check\Runtime;
 
 use IronCart\Scan\Check\Runtime\MageModeCheck;
 use IronCart\Scan\Check\Runtime\MagentoModeReader;
+use IronCart\Scan\Check\Support\StorefrontStore;
 use IronCart\Scan\Report\Severity;
-use Magento\Framework\App\Config\ScopeConfigInterface;
+use IronCart\Scan\Test\Unit\Check\Support\StoreScopeFixture;
 use Magento\Framework\App\State;
 use PHPUnit\Framework\TestCase;
 
@@ -24,9 +25,7 @@ class MageModeCheckTest extends TestCase
     {
         $reader = $this->readerReturning(State::MODE_PRODUCTION);
 
-        $config = $this->createMock(ScopeConfigInterface::class);
-
-        $check = new MageModeCheck($reader, $config);
+        $check = $this->check($reader, []);
 
         $this->assertSame([], $check->run());
     }
@@ -35,13 +34,28 @@ class MageModeCheckTest extends TestCase
     {
         $reader = $this->readerReturning(State::MODE_DEVELOPER);
 
-        $config = $this->createMock(ScopeConfigInterface::class);
-        $config->method('getValue')->willReturnMap([
-            ['web/unsecure/base_url', 'store', null, 'http://localhost/'],
-            ['web/secure/base_url', 'store', null, 'http://magento.test/'],
+        $check = $this->check($reader, [
+            'default' => [
+                'web/unsecure/base_url' => 'http://localhost/',
+                'web/secure/base_url' => 'http://magento.test/',
+            ],
         ]);
 
-        $check = new MageModeCheck($reader, $config);
+        $this->assertSame([], $check->run());
+    }
+
+    public function testLocalhostExemptionHoldsInCronWithACustomAdminUrl(): void
+    {
+        $check = $this->check($this->readerReturning(State::MODE_DEVELOPER), [
+            'default' => [
+                'web/unsecure/base_url' => 'http://magento.test/',
+                'web/secure/base_url' => 'https://magento.test/',
+            ],
+            'stores/0' => [
+                'web/unsecure/base_url' => 'https://backoffice.example.net/',
+                'web/secure/base_url' => 'https://backoffice.example.net/',
+            ],
+        ], StoreScopeFixture::ADMIN);
 
         $this->assertSame([], $check->run());
     }
@@ -50,13 +64,12 @@ class MageModeCheckTest extends TestCase
     {
         $reader = $this->readerReturning(State::MODE_DEVELOPER);
 
-        $config = $this->createMock(ScopeConfigInterface::class);
-        $config->method('getValue')->willReturnMap([
-            ['web/unsecure/base_url', 'store', null, 'https://shop.example.com/'],
-            ['web/secure/base_url', 'store', null, 'https://shop.example.com/'],
+        $check = $this->check($reader, [
+            'default' => [
+                'web/unsecure/base_url' => 'https://shop.example.com/',
+                'web/secure/base_url' => 'https://shop.example.com/',
+            ],
         ]);
-
-        $check = new MageModeCheck($reader, $config);
 
         $findings = $check->run();
 
@@ -74,11 +87,22 @@ class MageModeCheckTest extends TestCase
         // must short-circuit to zero findings here.
         $reader = $this->readerReturning(State::MODE_DEFAULT);
 
-        $config = $this->createMock(ScopeConfigInterface::class);
-
-        $check = new MageModeCheck($reader, $config);
+        $check = $this->check($reader, []);
 
         $this->assertSame([], $check->run());
+    }
+
+    /**
+     * @param array<string, array<string, string>> $config
+     */
+    private function check(
+        MagentoModeReader $reader,
+        array $config,
+        int $currentStore = StoreScopeFixture::DEFAULT_VIEW
+    ): MageModeCheck {
+        $stores = new StoreScopeFixture($this->createMock(...), $currentStore, $config);
+
+        return new MageModeCheck($reader, $stores->scopeConfig(), new StorefrontStore($stores->storeManager()));
     }
 
     private function readerReturning(string $mode): MagentoModeReader

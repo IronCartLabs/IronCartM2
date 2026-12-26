@@ -14,6 +14,16 @@ namespace Magento\Store\Model;
 
 class Store
 {
+    public const DEFAULT_STORE_ID = 0;
+
+    /**
+     * @return int|string|null
+     */
+    public function getId()
+    {
+        return null;
+    }
+
     /**
      * @param string $type
      * @param bool|null $secure

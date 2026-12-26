@@ -34,6 +34,7 @@ use IronCart\Scan\Check\Upload\UploadConfig;
 use IronCart\Scan\Check\Upload\UploadPayloadBuilder;
 use IronCart\Scan\Check\Upload\UploadRunner;
 use IronCart\Scan\Check\PatchLevel\ComposerLockReader;
+use IronCart\Scan\Check\Support\StorefrontStore;
 use IronCart\Scan\Cron\UploadScan;
 use IronCart\Scan\Model\ModuleVersion;
 use IronCart\Scan\Model\ScanEngineRunner;
@@ -347,7 +348,8 @@ class UploadScanTest extends TestCase
             $productMetadata,
             $lockReader,
             $scope,
-            $this->createConfiguredMock(ModuleVersion::class, ['get' => 'test-cron-module-version'])
+            $this->createConfiguredMock(ModuleVersion::class, ['get' => 'test-cron-module-version']),
+            $this->createMock(StorefrontStore::class)
         );
 
         $runner = new UploadRunner(

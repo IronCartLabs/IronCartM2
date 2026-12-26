@@ -16,6 +16,7 @@ declare(strict_types=1);
 namespace IronCart\Scan\Check\Runtime;
 
 use IronCart\Scan\Check\CheckInterface;
+use IronCart\Scan\Check\Support\StorefrontStore;
 use IronCart\Scan\Report\Severity;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\App\State;
@@ -36,7 +37,8 @@ class MageModeCheck implements CheckInterface
 
     public function __construct(
         private readonly MagentoModeReader $modeReader,
-        private readonly ScopeConfigInterface $scopeConfig
+        private readonly ScopeConfigInterface $scopeConfig,
+        private readonly StorefrontStore $storefrontStore
     ) {
     }
 
@@ -50,13 +52,17 @@ class MageModeCheck implements CheckInterface
             return [];
         }
 
+        // Never the admin store's URLs, which can be a private admin domain (#266).
+        $storeId = $this->storefrontStore->get()->getId();
         $frontendUrl = (string) $this->scopeConfig->getValue(
             self::CONFIG_FRONTEND_BASE_URL,
-            ScopeInterface::SCOPE_STORE
+            ScopeInterface::SCOPE_STORE,
+            $storeId
         );
         $adminUrl = (string) $this->scopeConfig->getValue(
             self::CONFIG_ADMIN_BASE_URL,
-            ScopeInterface::SCOPE_STORE
+            ScopeInterface::SCOPE_STORE,
+            $storeId
         );
 
         if ($this->isLocalhost($frontendUrl) && $this->isLocalhost($adminUrl)) {
