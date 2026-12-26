@@ -89,6 +89,18 @@ final class UploadPiiGuard
     ];
 
     /**
+     * Evidence keys that stay in the local report, by check ID. Not about
+     * usernames: IC-061 names packages that could not be looked up, often
+     * private ones installed from a branch, and anyone with the link to an
+     * uploaded report can read its evidence.
+     *
+     * @var array<string,list<string>>
+     */
+    public const LOCAL_ONLY_KEYS = [
+        'IC-061' => ['packages'],
+    ];
+
+    /**
      * Whether an array key names usernames or something made from them.
      */
     public static function isUsernameKey(string $key): bool
@@ -111,12 +123,17 @@ final class UploadPiiGuard
     }
 
     /**
-     * The evidence of one finding as it may be uploaded (rules 1 and 2).
+     * The evidence of one finding as it may be uploaded (rules 1 and 2,
+     * and {@see self::LOCAL_ONLY_KEYS}).
      */
     public static function evidenceForUpload(string $checkId, mixed $evidence): mixed
     {
         if (self::isCountsOnlyCheck($checkId)) {
             return self::countsAndFlags($evidence);
+        }
+
+        if (is_array($evidence)) {
+            $evidence = array_diff_key($evidence, array_flip(self::LOCAL_ONLY_KEYS[$checkId] ?? []));
         }
 
         return self::withoutUsernames($evidence);
