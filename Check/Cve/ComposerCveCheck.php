@@ -95,11 +95,16 @@ class ComposerCveCheck implements CheckInterface
     private const MODULE_NAME = 'IronCart_Scan';
 
     /**
-     * Versions that can be looked up. Advisories are listed by release
-     * version, so a package installed from a branch (`dev-main`,
-     * `dev-feature/x`, `2.4.x-dev`) would match the wrong ones.
+     * Versions the proxy accepts.
      */
-    private const VERSION_PATTERN = '/^(?!dev-)(?!.*-dev$)[A-Za-z0-9._+-]{1,64}$/Di';
+    private const VERSION_PATTERN = '/^[A-Za-z0-9._+-]{1,64}$/D';
+
+    /**
+     * A package installed from a branch: `dev-main`, `dev-feature/x`,
+     * `2.4.x-dev`. Advisories are listed by release version, so a branch
+     * would match the wrong ones and is not looked up.
+     */
+    private const BRANCH_PATTERN = '/^dev-|-dev$/Di';
 
     private const ADVISORY_ID_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/D';
 
@@ -165,9 +170,10 @@ class ComposerCveCheck implements CheckInterface
 
         $accepted = array_filter(
             $packages,
-            static fn (string $version): bool => preg_match(self::VERSION_PATTERN, $version) === 1
+            static fn (string $version): bool => self::matches(self::VERSION_PATTERN, $version)
+                && !self::matches(self::BRANCH_PATTERN, $version)
         );
-        $notChecked = array_map('strval', array_keys(array_diff_key($packages, $accepted)));
+        $leftOut = array_diff_key($packages, $accepted);
         $unreadable = 0;
 
         $userAgent = $this->userAgent();
@@ -211,8 +217,8 @@ class ComposerCveCheck implements CheckInterface
             }
         }
 
-        if ($notChecked !== [] || $unreadable > 0) {
-            $findings[] = $this->incompleteFinding($notChecked, $unreadable);
+        if ($leftOut !== [] || $unreadable > 0) {
+            $findings[] = $this->incompleteFinding($leftOut, $unreadable);
         }
 
         return $findings;
@@ -396,15 +402,22 @@ class ComposerCveCheck implements CheckInterface
     /**
      * Build the IC-061 finding for a lookup that covered only some packages.
      *
-     * @param list<string> $notChecked Names of packages that were not sent.
-     * @param int          $unreadable Response rows this check could not use.
+     * Branch packages alone are INFO: Magento's own lockfile holds some
+     * from 2.4.8 on, and the merchant cannot change that.
+     *
+     * @param array<string, string> $leftOut    Packages that were not sent, name → version.
+     * @param int                   $unreadable Response rows this check could not use.
      */
-    private function incompleteFinding(array $notChecked, int $unreadable): array
+    private function incompleteFinding(array $leftOut, int $unreadable): array
     {
+        $onlyBranches = $unreadable === 0
+            && preg_grep(self::BRANCH_PATTERN, $leftOut, PREG_GREP_INVERT) === [];
+        $notChecked = array_map('strval', array_keys($leftOut));
+
         return [
             'id' => self::FALLBACK_ID,
             'title' => 'OSV cross-reference incomplete',
-            'severity' => Severity::LOW,
+            'severity' => $onlyBranches ? Severity::INFO : Severity::LOW,
             'evidence' => [
                 'status' => 'incomplete',
                 'reason' => 'some packages were not checked for known advisories',
