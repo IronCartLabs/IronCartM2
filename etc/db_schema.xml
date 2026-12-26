@@ -47,7 +47,7 @@
         <column xsi:type="timestamp" name="finished_at" on_update="false" nullable="true"
                 comment="When the run reached a terminal status (succeeded/failed). Null while queued/running."/>
         <column xsi:type="text" name="summary_json" nullable="true"
-                comment="Totals by severity for the v1 grid (JSON-encoded). Mirrors Report\ReportBuilder summary."/>
+                comment="Totals by severity for the v1 grid (JSON-encoded). Mirrors the ReportBuilder summary."/>
         <column xsi:type="int" name="finding_count" unsigned="true" nullable="true"
                 comment="Total number of findings emitted by the run (sum across severities). Null while queued/running and for failed runs; populated once the consumer reaches a terminal succeeded state. Mirrors summary_json.finding_count but kept as a scalar so the admin grid can pushdown a numeric-range filter (issue #118)."/>
         <column xsi:type="timestamp" name="created_at" on_update="false" nullable="false" default="CURRENT_TIMESTAMP"
@@ -76,7 +76,7 @@
         <column xsi:type="varchar" name="check_id" length="32" nullable="false"
                 comment="Stable check identifier, e.g. IC-001, IC-030 (matches Check/* findings)."/>
         <column xsi:type="varchar" name="severity" length="16" nullable="false"
-                comment="One of: critical, high, medium, low, info — mirrors Report\Severity."/>
+                comment="One of: critical, high, medium, low, info — mirrors the Severity class."/>
         <column xsi:type="varchar" name="title" length="255" nullable="false"
                 comment="Short human-readable title for the finding (Check-supplied)."/>
         <column xsi:type="text" name="detail" nullable="true"
