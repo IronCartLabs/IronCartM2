@@ -4,7 +4,7 @@
  / Licensed under MIT.
  /
  / Declares the `ironcart_scan` cron group that etc/crontab.xml puts the
- / module's two jobs in (IronCartLabs/IronCartM2#243).
+ / module's jobs in (IronCartLabs/IronCartM2#243).
  /
  / This file is required, not optional. Magento only schedules a job when
  / `system/cron/[group]/schedule_ahead_for` is a positive number, and that
