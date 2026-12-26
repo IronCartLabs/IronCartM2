@@ -144,6 +144,63 @@ class ShellExecCheckTest extends TestCase
         self::assertSame([], (new ShellExecCheck($this->sandbox->walker()))->run());
     }
 
+    public function testFullyQualifiedExecFlagged(): void
+    {
+        // The exact form reported in #240: `\exec()`.
+        $this->sandbox->writeFile(
+            'app/code/Acme/Bad/FqExec.php',
+            "<?php\nnamespace Acme\\Bad;\nclass FqExec { public function go() { \\exec('id', \$out); return \$out; } }\n"
+        );
+
+        $findings = (new ShellExecCheck($this->sandbox->walker()))->run();
+
+        self::assertCount(1, $findings);
+        self::assertSame(ShellExecCheck::ID, $findings[0]['id']);
+        self::assertSame(3, $findings[0]['evidence']['line']);
+    }
+
+    public function testFullyQualifiedCallIsCaseInsensitive(): void
+    {
+        // PHP function names are case-insensitive, with or without the
+        // leading backslash.
+        $this->sandbox->writeFile(
+            'app/code/Acme/Bad/FqUpper.php',
+            "<?php\nnamespace Acme\\Bad;\nclass FqUpper { public function go() { return \\SYSTEM('id'); } }\n"
+        );
+
+        self::assertCount(1, (new ShellExecCheck($this->sandbox->walker()))->run());
+    }
+
+    public function testEveryShellFunctionIsFlaggedInFullyQualifiedForm(): void
+    {
+        $this->sandbox->writeFile(
+            'app/code/Acme/Bad/FqAll.php',
+            "<?php\nnamespace Acme\\Bad;\n"
+            . "\\shell_exec('id');\n"
+            . "\\exec('id');\n"
+            . "\\passthru('id');\n"
+            . "\\system('id');\n"
+            . "\\popen('id', 'r');\n"
+            . "\\proc_open('id', [], \$pipes);\n"
+        );
+
+        $findings = (new ShellExecCheck($this->sandbox->walker()))->run();
+
+        self::assertSame([3, 4, 5, 6, 7, 8], array_column(array_column($findings, 'evidence'), 'line'));
+    }
+
+    public function testRelativeNamespaceCallNotFlagged(): void
+    {
+        // `namespace\exec(...)` names a function in the current namespace
+        // and never falls back to the global one.
+        $this->sandbox->writeFile(
+            'app/code/Acme/Ok/Relative.php',
+            "<?php\nnamespace Acme\\Ok;\nclass Relative { public function go() { return namespace\\exec('id'); } }\n"
+        );
+
+        self::assertSame([], (new ShellExecCheck($this->sandbox->walker()))->run());
+    }
+
     public function testVendorTreeNotWalked(): void
     {
         $this->sandbox->writeFile(
