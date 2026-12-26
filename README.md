@@ -192,6 +192,8 @@ The job runs in the `ironcart_scan` cron group, declared in `etc/cron_groups.xml
 
 `bin/magento cron:run --group=ironcart_scan` only runs jobs whose scheduled time has arrived, so it is not a manual trigger. To test the upload now, run `bin/magento ironcart:scan --upload`. To confirm the job is being scheduled, look for `ironcart_scan_upload_cron` rows in the `cron_schedule` table shortly before the scheduled time (Magento schedules 20 minutes ahead).
 
+**Using both command-line and scheduled uploads can give two store entries.** ironcart.dev identifies a store by its base URL. A command-line upload with `MAGE_RUN_CODE` set to another store sends that store's URL, while a scheduled upload always sends the default store view's URL. If the two URLs differ, ironcart.dev lists the install as two stores. To keep one entry, run the command-line upload without `MAGE_RUN_CODE`.
+
 Each run logs a single outcome line to `var/log/ironcart_scan.log`:
 
 ```

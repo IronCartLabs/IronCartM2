@@ -38,6 +38,7 @@ declare(strict_types=1);
 namespace IronCart\Scan\Check\Runtime;
 
 use IronCart\Scan\Check\CheckInterface;
+use IronCart\Scan\Check\Support\StorefrontStore;
 use IronCart\Scan\Report\Severity;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Store\Model\ScopeInterface;
@@ -58,7 +59,8 @@ class SecureCookieCheck implements CheckInterface
     private const REMEDIATION_URL = 'https://ironcart.dev/docs/checks/IC-021';
 
     public function __construct(
-        private readonly ScopeConfigInterface $scopeConfig
+        private readonly ScopeConfigInterface $scopeConfig,
+        private readonly StorefrontStore $storefrontStore
     ) {
     }
 
@@ -67,17 +69,22 @@ class SecureCookieCheck implements CheckInterface
      */
     public function run(): array
     {
+        // The admin store is current in a scheduled scan (#272).
+        $storeId = $this->storefrontStore->get()->getId();
         $httpOnly = $this->scopeConfig->isSetFlag(
             self::CONFIG_HTTP_ONLY,
-            ScopeInterface::SCOPE_STORE
+            ScopeInterface::SCOPE_STORE,
+            $storeId
         );
         $unsecureUrl = $this->scopeConfig->getValue(
             self::CONFIG_UNSECURE_BASE_URL,
-            ScopeInterface::SCOPE_STORE
+            ScopeInterface::SCOPE_STORE,
+            $storeId
         );
         $secureUrl = $this->scopeConfig->getValue(
             self::CONFIG_SECURE_BASE_URL,
-            ScopeInterface::SCOPE_STORE
+            ScopeInterface::SCOPE_STORE,
+            $storeId
         );
 
         $baseUrlsMatch = is_string($unsecureUrl) && $unsecureUrl !== '' && $unsecureUrl === $secureUrl;
