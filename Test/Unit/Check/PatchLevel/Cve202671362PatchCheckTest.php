@@ -117,6 +117,23 @@ class Cve202671362PatchCheckTest extends TestCase
     }
 
     /**
+     * `patch` can apply the import block and reject the block with the fix.
+     */
+    public function testPartlyAppliedPatchIsCritical(): void
+    {
+        $this->sandbox->writeFile(self::TARGET, self::fixture('vulnerable', 'Edit-imports-only.php.txt'));
+
+        $findings = $this->runCheck('2.4.9');
+
+        self::assertCount(1, $findings);
+        self::assertSame(Severity::CRITICAL, $findings[0]['severity']);
+        self::assertSame(
+            [self::TARGET => Cve202671362PatchCheck::STATE_VULNERABLE],
+            $findings[0]['evidence']['files']
+        );
+    }
+
+    /**
      * @dataProvider unrecognisedSources
      */
     public function testUnrecognisedFileIsInfo(string $source): void
@@ -132,8 +149,12 @@ class Cve202671362PatchCheckTest extends TestCase
     public static function unrecognisedSources(): array
     {
         $patched = self::fixture('patched');
+        $importsOnly = self::fixture('vulnerable', 'Edit-imports-only.php.txt');
 
         return [
+            'imports patched, customised code' => [
+                str_replace('!empty($data)', '$this->isAllowed($data)', $importsOnly),
+            ],
             'neither marker' => ["<?php\n// customised file\n"],
             'empty file' => [''],
             'both markers' => [self::fixture('vulnerable') . $patched],
@@ -158,6 +179,7 @@ class Cve202671362PatchCheckTest extends TestCase
         self::assertStringContainsString('APSB26-92', $remediation);
         self::assertStringContainsString('ka-40380', $remediation);
         self::assertStringContainsString('July 2026', $remediation);
+        self::assertStringContainsString('reload PHP-FPM on every node', $remediation);
         self::assertStringContainsString('does NOT test the store', $remediation);
     }
 
@@ -189,9 +211,9 @@ class Cve202671362PatchCheckTest extends TestCase
     /**
      * @param string $variant `patched` | `vulnerable`
      */
-    private static function fixture(string $variant): string
+    private static function fixture(string $variant, string $name = 'Edit.php.txt'): string
     {
-        $contents = file_get_contents(__DIR__ . '/_files/cve-2026-71362/' . $variant . '/Edit.php.txt');
+        $contents = file_get_contents(__DIR__ . '/_files/cve-2026-71362/' . $variant . '/' . $name);
         self::assertIsString($contents);
 
         return $contents;

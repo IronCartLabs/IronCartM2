@@ -39,9 +39,11 @@
  *   - no finding         — the file carries the patch
  *
  * A vulnerable verdict needs the old code to be recognised. It is never
- * inferred from a missing marker. The check does not test the store, cannot
- * see a module that replaces the core class, and does not look for signs of
- * past misuse.
+ * inferred from a missing marker. All markers come from the block of the patch
+ * that holds the fix, so a store where that block was rejected is not reported
+ * as patched. The check does not test the store, does not look for signs of past
+ * misuse, and cannot see a module that replaces the core class or old code
+ * that PHP still runs from OPcache.
  *
  * Read-only. Makes no outbound network calls.
  *
@@ -117,8 +119,10 @@ class Cve202671362PatchCheck implements CheckInterface
         . 'Adobe\'s August 2026 isolated patch (APSB26-92), linked from ' . self::PATCH_KB_URL . ' . Adobe '
         . 'builds the patch only for the latest -pN and requires the earlier monthly patches, starting with '
         . 'July 2026, to be applied first and in order. Confirm with Adobe\'s Commerce Version Tool '
-        . '(vendor/bin/patch-status). This check looks only for Adobe\'s change in the core file. It does NOT '
-        . 'test the store, see modules that replace the core class, or look for signs of past misuse.';
+        . '(vendor/bin/patch-status). Then reload PHP-FPM on every node, because OPcache can keep the old code '
+        . 'running after the file is patched. This check looks only for Adobe\'s change in the core file. It does '
+        . 'NOT test the store, see which code PHP is running or modules that replace the core class, or look for '
+        . 'signs of past misuse.';
 
     private const EXPLANATION_UNKNOWN_FILE =
         'The patch signature file was missing, unreadable, or did not match the known pre- or post-patch '
