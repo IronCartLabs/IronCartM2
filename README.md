@@ -142,9 +142,9 @@ Every check is **read-only by default**. The module's outbound surface is intent
 
 ## Upload to ironcart.dev (optional)
 
-The `--upload` flag POSTs the scan results to [ironcart.dev][ironcart] for a hosted, shareable report. **Off by default.** Enable in admin:
+The `--upload` flag POSTs the scan results to [ironcart.dev][ironcart] for a hosted, shareable report. **Uploading needs a [Recon][recon] subscription.** Without an upload token, a scan only writes the local report. **Off by default.** To enable it:
 
-1. Sign up at [ironcart.dev/scanner][token-signup] (or claim an existing anonymous scan) and copy your token.
+1. Get an upload token. Ironcart issues tokens to Recon subscribers on request: ask through the [contact page][contact].
 2. In Magento admin: **Stores > Configuration > Ironcart > Scan > Scan Upload**.
 3. Set **Enable scan upload to ironcart.dev** = Yes.
 4. Paste your token into **ironcart.dev upload token**.
@@ -161,7 +161,7 @@ The command prints `Scan uploaded: <view_url>` after a successful upload. Releas
 **What gets sent:** every finding (check ID, severity, title, remediation URL and the finding's evidence), the composer package list (names and versions), Magento version + edition, the module version, the store base URL and, if one is configured and valid, your Pro license blob. Evidence is what the check recorded, so it can include file paths, config values and admin user IDs (IC-012). The admin audit (IC-014) is sent as counts and flags only.<br/>
 **What is NEVER sent:** admin usernames or any value derived from them (hashes included), admin login IP addresses or prefixes, your Magento admin email, customer / order PII, secrets from `app/etc/env.php`, or any session cookies. `--include-usernames` only adds usernames to the local report; the upload always leaves them out, and there is no option that sends them.
 
-The free tier allows 3 lifetime uploads. For continuous monitoring, multi-channel notifications, and additional server-side external scan checks, pair the module with a Recon subscription on ironcart.dev.
+A Recon subscription also covers continuous monitoring, multi-channel notifications, and additional server-side external scan checks.
 
 Full wire contract, payload shape, and operator-troubleshooting matrix: [docs/UPLOAD.md](docs/UPLOAD.md).
 
@@ -183,7 +183,7 @@ The module ships a Magento cron job that runs `bin/magento ironcart:scan --uploa
 
 **Off by default.** Enable in admin:
 
-1. Configure the upload flow first (see above): paste your token, set **Enable scan upload to ironcart.dev** = Yes. The cron reuses the same token; no separate credential surface.
+1. Configure the upload flow first (see above; it needs a Recon subscription): paste your token, set **Enable scan upload to ironcart.dev** = Yes. The cron reuses the same token; no separate credential surface.
 2. In Magento admin: **Stores > Configuration > Ironcart > Scan > Continuous Monitoring**.
 3. Set **Enable scheduled scan + upload** = Yes.
 4. Optionally edit **Schedule (crontab expression)**. Defaults to `0 3 * * *` (daily at 03:00 store-server time). Standard crontab syntax, re-read on every cron tick (no `cron:install` reboot needed).
@@ -202,7 +202,7 @@ Each run logs a single outcome line to `var/log/ironcart_scan.log`:
 [2026-05-17T03:00:04+00:00] ironcart_scan_cron.INFO: IronCart_Scan: cron upload succeeded {"view_url":"https://ironcart.dev/scan/abc123"}
 ```
 
-If your free-tier quota on ironcart.dev is exhausted, the cron logs an "upgrade required" line with the `upgrade_url` returned by the server, exits non-zero, and the `cron_schedule` row goes red so your standard cron-monitoring tooling picks it up:
+If ironcart.dev refuses an upload because the upload limit is reached, the cron logs an "upgrade required" line with the `upgrade_url` returned by the server, exits non-zero, and the `cron_schedule` row goes red so your standard cron-monitoring tooling picks it up:
 
 ```
 [2026-05-17T03:00:04+00:00] ironcart_scan_cron.WARNING: IronCart_Scan: cron upload blocked (upgrade required) {"upgrade_url":"https://ironcart.dev/pricing?from=cron-402","category":"quota_exceeded"}
@@ -310,7 +310,8 @@ MIT, see [LICENSE](LICENSE).
 [ironcart]: https://ironcart.dev/?utm_source=github-readme&utm_medium=oss-funnel&utm_campaign=oss-module-install
 [landing]: https://ironcart.dev/magento-security-scanner?utm_source=github-readme&utm_medium=oss-funnel&utm_campaign=oss-module-install
 [checks]: https://ironcart.dev/docs/checks?utm_source=github-readme&utm_medium=oss-funnel&utm_campaign=oss-module-install
-[token-signup]: https://ironcart.dev/scanner?utm_source=github-readme&utm_medium=oss-funnel&utm_campaign=oss-module-install
+[recon]: https://ironcart.dev/recon?utm_source=github-readme&utm_medium=oss-funnel&utm_campaign=oss-module-install
+[contact]: https://ironcart.dev/contact?utm_source=github-readme&utm_medium=oss-funnel&utm_campaign=oss-module-install
 [continuous-monitoring]: https://ironcart.dev/docs/scanner/continuous-monitoring?utm_source=github-readme&utm_medium=oss-funnel&utm_campaign=oss-module-install
 [IC-001]: https://ironcart.dev/docs/checks/IC-001?utm_source=github-readme&utm_medium=oss-funnel&utm_campaign=oss-module-install
 [IC-002]: https://ironcart.dev/docs/checks/IC-002?utm_source=github-readme&utm_medium=oss-funnel&utm_campaign=oss-module-install

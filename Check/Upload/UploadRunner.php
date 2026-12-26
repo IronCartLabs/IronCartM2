@@ -71,7 +71,9 @@ class UploadRunner
             return new UploadRunnerOutcome(
                 UploadRunnerOutcome::EXIT_MISCONFIGURED,
                 '',
-                'Upload enabled but no token configured. Paste your ironcart.dev token at '
+                'Upload enabled but no token configured. Nothing was uploaded. Uploading needs a Recon '
+                . 'subscription. Ironcart issues upload tokens to subscribers on request: '
+                . 'https://ironcart.dev/contact . Paste the token at '
                 . 'Stores → Configuration → Ironcart → Scan Upload → Token.'
             );
         }
@@ -134,14 +136,15 @@ class UploadRunner
     }
 
     /**
-     * Render the free-tier "quota exceeded" message. Public so the cron
+     * Render the "quota exceeded" message. Public so the cron
      * job ({@see \IronCart\Scan\Cron\UploadScan}) can render the same
      * canonical message into `var/log/ironcart_scan.log` without copy-
      * pasting the wording.
      */
     public static function formatQuotaExceededMessage(?string $upgradeUrl): string
     {
-        $base = 'Upload failed: upgrade required (free-tier limit reached on ironcart.dev).';
+        $base = 'Upload failed: upgrade required. The upload limit on ironcart.dev is reached, and '
+            . 'more uploads need a Recon subscription.';
         if ($upgradeUrl !== null && $upgradeUrl !== '') {
             return $base . ' Upgrade at: ' . $upgradeUrl;
         }
@@ -175,7 +178,8 @@ class UploadRunner
             UploadClientResult::CATEGORY_AUTH => new UploadRunnerOutcome(
                 UploadRunnerOutcome::EXIT_MISCONFIGURED,
                 '',
-                'Upload rejected: invalid or expired token. Paste a fresh token from ironcart.dev.'
+                'Upload rejected: invalid or expired token. Recon subscribers can ask Ironcart for a new '
+                . 'one: https://ironcart.dev/contact'
             ),
             UploadClientResult::CATEGORY_QUOTA_EXCEEDED => new UploadRunnerOutcome(
                 UploadRunnerOutcome::EXIT_QUOTA_EXCEEDED,
