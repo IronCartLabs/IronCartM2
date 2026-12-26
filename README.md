@@ -27,10 +27,10 @@ bin/magento ironcart:scan --format=json --output=./ironcart-scan.json
 
 The report has five top-level keys: `schema_version`, `generated_at`, `magento` (version and edition), `summary` (finding counts by severity) and `findings`. Each finding has an `id`, `title`, `severity`, `evidence` and `remediation_url`.
 
-This `summary` is real output from the CI sandbox: a freshly installed Magento Open Source 2.4.8-p2 on PHP 8.4, with the module installed by `composer require` ([CI run 43804470324](https://github.com/IronCartLabs/IronCartM2/actions/runs/43804470324), commit `b7bd65d`). CI logs the summary only, so no individual findings are reproduced here.
+This `summary` is real output from the CI sandbox: a freshly installed Magento Open Source 2.4.8-p2 on PHP 8.4, with the module installed by `composer require` ([CI run 51947873556](https://github.com/IronCartLabs/IronCartM2/actions/runs/51947873556), commit `fe335c9`). CI logs the summary only, so no individual findings are reproduced here.
 
 ```json
-{"critical": 9, "high": 6, "medium": 2, "low": 3, "info": 1}
+{"critical": 11, "high": 5, "medium": 2, "low": 3, "info": 2}
 ```
 
 **Docs and landing page:** [ironcart.dev/magento-security-scanner][landing]. Per-check reference: [ironcart.dev/docs/checks][checks].
