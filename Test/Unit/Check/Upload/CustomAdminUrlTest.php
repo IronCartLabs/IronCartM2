@@ -19,6 +19,7 @@ use IronCart\Scan\Check\Runtime\Csp\CspMissingCheck;
 use IronCart\Scan\Check\Runtime\Csp\CspProbeRunner;
 use IronCart\Scan\Check\Runtime\MagentoModeReader;
 use IronCart\Scan\Check\Runtime\MageModeCheck;
+use IronCart\Scan\Check\Support\StorefrontStore;
 use IronCart\Scan\Check\Upload\UploadPayloadBuilder;
 use IronCart\Scan\Model\ModuleVersion;
 use IronCart\Scan\Test\Unit\Check\Runtime\Csp\FakeCspProbeClient;
@@ -95,12 +96,14 @@ class CustomAdminUrlTest extends TestCase
      */
     private function payload(StoreScopeFixture $stores): array
     {
+        $storefront = new StorefrontStore($stores->storeManager());
         $mageMode = new MageModeCheck(
             $this->createConfiguredMock(MagentoModeReader::class, ['mode' => State::MODE_DEVELOPER]),
-            $stores->scopeConfig()
+            $stores->scopeConfig(),
+            $storefront
         );
         $csp = new CspMissingCheck(new CspProbeRunner(
-            $stores->storeManager(),
+            $storefront,
             $this->createMock(ModuleListInterface::class),
             new FakeCspProbeClient([])
         ));
@@ -109,7 +112,8 @@ class CustomAdminUrlTest extends TestCase
             $this->createMock(ProductMetadataInterface::class),
             new ComposerLockReader(__DIR__ . '/does-not-exist.lock'),
             $stores->scopeConfig(),
-            $this->createConfiguredMock(ModuleVersion::class, ['get' => 'test-module-version'])
+            $this->createConfiguredMock(ModuleVersion::class, ['get' => 'test-module-version']),
+            $storefront
         );
 
         return $builder->build(array_merge($mageMode->run(), $csp->run()));
