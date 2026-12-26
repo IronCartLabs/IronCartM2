@@ -659,7 +659,28 @@ jobs:
           ic072 = [f for f in data['findings'] if f.get('id') == 'IC-072']
           assert ic072 == [], f'unexpected IC-072 findings on clean install: {ic072}'
           print('scan.json OK:', json.dumps(data['summary']))
+          # File-integrity coverage on a clean install, printed so the job
+          # log shows what IC-070..IC-073 actually report. No core or
+          # composer reference manifest ships in the module (#236), so the
+          # IC-072 assertion above cannot fail yet: it passes because the
+          # check did not run, not because the lockfile was verified.
+          for f in data['findings']:
+              if f.get('id') in ('IC-070', 'IC-071', 'IC-072', 'IC-073'):
+                  print('file-integrity finding:', json.dumps(f, sort_keys=True))
           PY
+
+      - name: "Assert cron:run schedules the module cron jobs (#243)"
+        # A cron group with no etc/cron_groups.xml declaration is never
+        # scheduled by Magento, so the continuous-monitoring job and the
+        # queue drain would silently never run. The script runs a plain
+        # `bin/magento cron:run` and asserts cron_schedule rows exist for
+        # both module jobs. ironcart_scan/cron/enabled stays 0, so no scan
+        # is uploaded and no outbound request is made.
+        working-directory: module
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+          MAGENTO_SRC_HOST: ${{ github.workspace }}/.magento
+        run: bash tests/sandbox/cron-schedule-integration.sh
 
       - name: Surface sandbox logs on failure
         if: failure()
@@ -1034,6 +1055,14 @@ jobs:
           ic072 = [f for f in data['findings'] if f.get('id') == 'IC-072']
           assert ic072 == [], f'unexpected IC-072 findings on clean install: {ic072}'
           print('scan.json OK:', json.dumps(data['summary']))
+          # File-integrity coverage on a clean install, printed so the job
+          # log shows what IC-070..IC-073 actually report. No core or
+          # composer reference manifest ships in the module (#236), so the
+          # IC-072 assertion above cannot fail yet: it passes because the
+          # check did not run, not because the lockfile was verified.
+          for f in data['findings']:
+              if f.get('id') in ('IC-070', 'IC-071', 'IC-072', 'IC-073'):
+                  print('file-integrity finding:', json.dumps(f, sort_keys=True))
           PY
 
       - name: Surface sandbox logs on failure

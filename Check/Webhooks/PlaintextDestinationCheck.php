@@ -45,10 +45,9 @@ class PlaintextDestinationCheck implements CheckInterface
     public function run(): array
     {
         if (!$this->reader->isWebhooksModulePresent()) {
-            // Adobe Commerce Webhooks not installed — silent no-op. The v0
-            // schema_version stays stable; we do not emit a "module absent"
-            // info finding.
-            return [];
+            // Silent when Adobe Commerce Webhooks is not enabled; an info
+            // "not checked" finding when it is enabled but unreadable.
+            return $this->reader->unreadableFindings(self::ID, self::REMEDIATION_URL);
         }
 
         $plaintext = [];

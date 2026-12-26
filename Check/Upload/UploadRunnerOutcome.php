@@ -45,13 +45,17 @@ final class UploadRunnerOutcome
      * @param string       $stderr      Human-readable stderr message — printed verbatim.
      * @param string|null  $viewUrl     `view_url` from a 2xx response, if any.
      * @param string|null  $upgradeUrl  `upgrade_url` from a 402 response, if any.
+     * @param bool         $skipped     True when nothing was sent because the opt-in gate
+     *                                  ({@see UploadConfig::isEnabled()}) is off. `EXIT_OK` alone
+     *                                  cannot tell "uploaded" from "skipped" (#243).
      */
     public function __construct(
         public readonly int $exitCode,
         public readonly string $stdout,
         public readonly string $stderr,
         public readonly ?string $viewUrl = null,
-        public readonly ?string $upgradeUrl = null
+        public readonly ?string $upgradeUrl = null,
+        public readonly bool $skipped = false
     ) {
     }
 }

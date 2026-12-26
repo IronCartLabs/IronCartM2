@@ -45,6 +45,27 @@ ranges, and `reference`.
 }
 ```
 
+**Vendor-bulletin entries.** When Adobe fixes a Composer package and OSV
+has no advisory for it, the snapshot may carry an entry taken from the
+Adobe bulletin instead. These entries follow the same schema and are
+identified by an `id` that is the bulletin ID (`APSB26-237`) and a
+`reference` that is the bulletin URL. There is one entry per package.
+
+- `severity` is the bulletin's rating. IC-002 still raises the reported
+  severity with the age of the advisory, as it does for every entry.
+- `aliases` lists only CVEs the bulletin assigns to that package. When
+  Adobe does not say which CVE affects which package, leave it empty and
+  name the CVEs in `summary`, with a statement that the mapping is not
+  published. Put exploit preconditions in `summary` too.
+- When the bulletin leaves a gap between the last affected and the fixed
+  version, set both `last_affected` and `fixed` on the range. IC-002 then
+  reports only versions the bulletin calls affected and still shows the
+  fixed version. Example: `magento/services-id` is affected up to 3.3.5
+  and fixed in 3.3.7, and Adobe says nothing about 3.3.6.
+- They are temporary. Once OSV publishes an advisory for the same package
+  and any CVE named in the entry, the OSV record replaces it (refresh
+  step 4), so a package is never reported twice for one CVE.
+
 ### `MagentoPatchCatalog.php` (in `Check/PatchLevel/`)
 
 The same v0 bundling rule applies to the in-code patch catalogue used by
@@ -107,10 +128,16 @@ maintainers refresh the snapshot by hand:
    `-pN` release) have no `fixed` Composer version, so they cannot be
    represented here. Leave them to IC-001 and the file-signature hotfix
    checks.
-4. **Sort by package then by `id`** so diffs are reviewable, and write
+4. **Carry over or replace vendor-bulletin entries** (`id` starting with
+   `APSB`; see above). They are not in the OSV dump, so copy them from the
+   current snapshot. Drop an entry when the new OSV data has an advisory
+   for the same package and any CVE named in the entry, and update the
+   unit test that covers it.
+5. **Sort by package then by `id`** so diffs are reviewable, and write
    the result to `data/osv-magento.json`.
-5. **Bump `generated_at`** to today's date (UTC).
-6. **Refresh `MagentoPatchCatalog::RELEASES`** from the Adobe Commerce
+6. **Bump `generated_at`** to today's date (UTC). It records the last OSV
+   refresh, so leave it alone when only adding a vendor-bulletin entry.
+7. **Refresh `MagentoPatchCatalog::RELEASES`** from the Adobe Commerce
    [Released versions](https://experienceleague.adobe.com/en/docs/commerce-operations/release/versions)
    page so IC-001 keeps grading severity correctly. Catalogue only Composer
    versions (`X.Y.Z` / `X.Y.Z-pN`). Never add isolated-patch labels such as
@@ -127,19 +154,19 @@ maintainers refresh the snapshot by hand:
    Skip out-of-band hotfixes such as APSB26-146; file-signature checks
    cover those. When the next `-pN` ships, older rows stop hinting
    automatically, because they predate it.
-7. **Verify size**:
+8. **Verify size**:
 
    ```bash
    wc -c data/osv-magento.json   # must be <= 512000
    ```
 
-8. **Run the unit tests**:
+9. **Run the unit tests**:
 
    ```bash
    composer test
    ```
 
-9. **Open a PR labelled `agent:dev`**.
+10. **Open a PR labelled `agent:dev`**.
 
 If the snapshot ever exceeds 500 KB, trim packages outside the
 "installed on a stock 2.4.x merchant" set rather than dropping advisory

@@ -5,8 +5,8 @@
  *
  * Sits between `bin/magento ironcart:scan --upload` and the hardened HTTP
  * client. Owns the policy decisions the CLI command MUST get right every
- * time: opt-in gate, token check, payload-size guard, no-admin-email
- * invariant, response-handling rules.
+ * time: opt-in gate, token check, payload-size guard, the no-PII
+ * invariant ({@see UploadPiiGuard}), response-handling rules.
  *
  * The CLI command is a thin shell that delegates to this class so the
  * unit tests can exercise the policy directly without spinning up a
@@ -20,6 +20,7 @@ declare(strict_types=1);
 
 namespace IronCart\Scan\Check\Upload;
 
+use IronCart\Scan\Model\ModuleVersion;
 use Throwable;
 
 /**
@@ -27,25 +28,11 @@ use Throwable;
  */
 class UploadRunner
 {
-    /**
-     * Keys the payload must never contain at any nesting level. The
-     * recursive walk in {@see assertNoPiiKeys()} enforces this; the
-     * unit test mirrors the check by introspecting the serialised JSON.
-     *
-     * @var list<string>
-     */
-    private const FORBIDDEN_PAYLOAD_KEYS = [
-        'admin_email',
-        'operator_email',
-        'admin_username',
-        'admin_user_email',
-    ];
-
     public function __construct(
         private readonly UploadConfig $config,
         private readonly UploadPayloadBuilder $payloadBuilder,
         private readonly UploadClient $client,
-        private readonly string $moduleVersion
+        private readonly ModuleVersion $moduleVersion
     ) {
     }
 
@@ -58,7 +45,10 @@ class UploadRunner
      *     severity:string,
      *     evidence:mixed,
      *     remediation_url:string
-     * }> $findings
+     * }> $findings Admin usernames in their evidence, and values derived from
+     *              them, are never uploaded: the payload builder removes them
+     *              and this runner refuses a payload that still carries one.
+     *              There is no opt-in.
      */
     public function run(array $findings): UploadRunnerOutcome
     {
@@ -67,7 +57,10 @@ class UploadRunner
             return new UploadRunnerOutcome(
                 UploadRunnerOutcome::EXIT_OK,
                 'Upload disabled (admin → Stores → Configuration → Ironcart → Scan Upload → Enable). Skipping.',
-                ''
+                '',
+                null,
+                null,
+                true
             );
         }
 
@@ -101,11 +94,13 @@ class UploadRunner
             );
         }
 
-        // Hard invariant — no admin email / operator email anywhere in
-        // the payload tree. This is a defense-in-depth check in case a
-        // future refactor accidentally re-adds the field; the IronCartWeb
-        // ingest endpoint will also 422 on these keys.
-        if (!$this->assertNoPiiKeys($payload)) {
+        // Hard invariant — no admin email, no admin username key and
+        // nothing but counts and flags in an admin-audit finding,
+        // anywhere in the payload tree. The builder has already applied
+        // the guard to finding evidence; this is the defense-in-depth
+        // check on the finished payload, in case a future refactor adds
+        // a field that bypasses it. One guard owns the rules (#243).
+        if (!UploadPiiGuard::isClean($payload)) {
             return new UploadRunnerOutcome(
                 UploadRunnerOutcome::EXIT_MISCONFIGURED,
                 '',
@@ -119,7 +114,7 @@ class UploadRunner
             $this->config->endpoint(),
             $payload,
             $token,
-            'ironcart-magento-scan/' . $this->moduleVersion,
+            'ironcart-magento-scan/' . $this->moduleVersion->get(),
             $this->config->allowedHost()
         );
 
@@ -151,29 +146,6 @@ class UploadRunner
             return $base . ' Upgrade at: ' . $upgradeUrl;
         }
         return $base . ' Upgrade at: https://ironcart.dev/pricing.';
-    }
-
-    /**
-     * Walk the payload recursively and reject any nested key from the
-     * `FORBIDDEN_PAYLOAD_KEYS` list. Returns true if the payload is
-     * clean.
-     *
-     * @param mixed $node
-     */
-    private function assertNoPiiKeys(mixed $node): bool
-    {
-        if (!is_array($node)) {
-            return true;
-        }
-        foreach ($node as $key => $value) {
-            if (is_string($key) && in_array(strtolower($key), self::FORBIDDEN_PAYLOAD_KEYS, true)) {
-                return false;
-            }
-            if (!$this->assertNoPiiKeys($value)) {
-                return false;
-            }
-        }
-        return true;
     }
 
     /**
