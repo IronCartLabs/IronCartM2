@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Recon sender: `bin/magento ironcart:recon:push` and a daily cron job** ([#254](https://github.com/IronCartLabs/IronCartM2/issues/254)). With a per-store Recon connection key configured, the module posts two signed events to `https://ironcart.dev/api/magento-recon/events`: the Composer package list (names and versions) with the Magento version and edition, and a health event with the module version. Both carry the https base URLs of the store's websites. No admin, customer or order data is sent.
+  - **Off until a key is entered**, in `IRONCART_RECON_CONNECTION_KEY` or under **Stores > Configuration > Ironcart > Scan > Recon Connection**. Without a key nothing is collected and no connection is opened. Connection keys are not available on ironcart.dev yet.
+  - `--dry-run` prints the exact JSON and sends nothing.
+  - The new cron job `ironcart_scan_recon_push` runs daily at 04:20 in the `ironcart_scan` group.
+  - The 1.4.0 entry below names the receiving route as `/api/recon/module-event`. The route is `/api/magento-recon/events`.
+
+  Every field that is sent, and what is not, is listed in [docs/RECON.md](docs/RECON.md). The scan report is unchanged (`schema_version` `v0`).
 - **IC-001 evidence hint for monthly isolated security patches** ([#221](https://github.com/IronCartLabs/IronCartM2/issues/221)). Since July 2026 Adobe ships security fixes as monthly isolated patch files instead of new `-pN` releases. A store on the latest `-pN` for its line therefore graded INFO "current" even with none of them applied. When the running version is the latest `-pN` and Adobe has published isolated patches for that line and edition since, the IC-001 evidence now carries two keys:
   - `isolated_patches_published_since`, e.g. `["2026-jul", "2026-aug", "2026-sep", "2026-oct"]`;
   - `isolated_patches_message`, which tells the merchant to verify the patches with Adobe's Commerce Version Tool (`vendor/bin/patch-status`).
