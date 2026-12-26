@@ -32,14 +32,14 @@ class SecureCookieCheckTest extends TestCase
         // the same https:// URL, and nothing sets web/cookie/cookie_secure
         // because the path does not exist. The mock answers false for any
         // flag it is not told about, as an unset path does.
-        $check = new SecureCookieCheck($this->config(true, self::HTTPS, self::HTTPS));
+        $check = $this->check(true, self::HTTPS, self::HTTPS);
 
         $this->assertSame([], $check->run());
     }
 
     public function testHighFindingWhenHttpOnlyOff(): void
     {
-        $check = new SecureCookieCheck($this->config(false, self::HTTPS, self::HTTPS));
+        $check = $this->check(false, self::HTTPS, self::HTTPS);
 
         $findings = $check->run();
 
@@ -52,7 +52,7 @@ class SecureCookieCheckTest extends TestCase
 
     public function testHighFindingWhenBaseUrlsAreHttp(): void
     {
-        $check = new SecureCookieCheck($this->config(true, self::HTTP, self::HTTP));
+        $check = $this->check(true, self::HTTP, self::HTTP);
 
         $findings = $check->run();
 
@@ -68,7 +68,7 @@ class SecureCookieCheckTest extends TestCase
     {
         // Mixed base URLs: Magento never marks the cookie Secure, even on
         // the HTTPS requests.
-        $check = new SecureCookieCheck($this->config(true, self::HTTP, self::HTTPS));
+        $check = $this->check(true, self::HTTP, self::HTTPS);
 
         $findings = $check->run();
 
@@ -80,7 +80,7 @@ class SecureCookieCheckTest extends TestCase
 
     public function testHighFindingWhenBothFlagsMissing(): void
     {
-        $check = new SecureCookieCheck($this->config(false, self::HTTP, self::HTTP));
+        $check = $this->check(false, self::HTTP, self::HTTP);
 
         $findings = $check->run();
 
@@ -92,14 +92,14 @@ class SecureCookieCheckTest extends TestCase
 
     public function testSchemeComparisonIsCaseInsensitive(): void
     {
-        $check = new SecureCookieCheck($this->config(true, 'HTTPS://shop.example.com/', 'HTTPS://shop.example.com/'));
+        $check = $this->check(true, 'HTTPS://shop.example.com/', 'HTTPS://shop.example.com/');
 
         $this->assertSame([], $check->run());
     }
 
     public function testPlaceholderBaseUrlIsReportedAsNotChecked(): void
     {
-        $check = new SecureCookieCheck($this->config(true, '{{base_url}}', '{{base_url}}'));
+        $check = $this->check(true, '{{base_url}}', '{{base_url}}');
 
         $findings = $check->run();
 
@@ -113,7 +113,7 @@ class SecureCookieCheckTest extends TestCase
 
     public function testHttpOnlyOffStillHighWhenSecureIsUndetermined(): void
     {
-        $check = new SecureCookieCheck($this->config(false, '{{base_url}}', '{{base_url}}'));
+        $check = $this->check(false, '{{base_url}}', '{{base_url}}');
 
         $findings = $check->run();
 
@@ -124,7 +124,7 @@ class SecureCookieCheckTest extends TestCase
 
     public function testUnsetBaseUrlsAreHigh(): void
     {
-        $check = new SecureCookieCheck($this->config(true, null, null));
+        $check = $this->check(true, null, null);
 
         $findings = $check->run();
 
@@ -135,7 +135,7 @@ class SecureCookieCheckTest extends TestCase
 
     public function testEvidenceDoesNotCarryTheBaseUrl(): void
     {
-        $check = new SecureCookieCheck($this->config(true, self::HTTP, self::HTTP));
+        $check = $this->check(true, self::HTTP, self::HTTP);
 
         $serialised = json_encode($check->run()[0]['evidence']);
 
@@ -208,7 +208,7 @@ class SecureCookieCheckTest extends TestCase
         return (new SecureCookieCheck($stores->scopeConfig(), new StorefrontStore($stores->storeManager())))->run();
     }
 
-    private function config(bool $httpOnly, ?string $unsecureUrl, ?string $secureUrl): ScopeConfigInterface
+    private function check(bool $httpOnly, ?string $unsecureUrl, ?string $secureUrl): SecureCookieCheck
     {
         $config = $this->createMock(ScopeConfigInterface::class);
         $config->method('isSetFlag')->willReturnCallback(
@@ -222,6 +222,6 @@ class SecureCookieCheckTest extends TestCase
             }
         );
 
-        return $config;
+        return new SecureCookieCheck($config, $this->createMock(StorefrontStore::class));
     }
 }
