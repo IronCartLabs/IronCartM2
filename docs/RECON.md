@@ -28,7 +28,8 @@ export IRONCART_RECON_CONNECTION_KEY='icr1.<store id>.<secret>'
 or use **Stores > Configuration > Ironcart > Scan > Recon Connection >
 Connection key**, at default scope. Magento stores it encrypted, and the
 module marks it as sensitive so that `app:config:dump` leaves it out of
-`app/etc/config.php`.
+`app/etc/config.php`. See
+[Settings dumps and `config.php`](UPLOAD.md#settings-dumps-and-configphp).
 
 To turn the sender off, clear the key. To stop a lost key from working,
 revoke or rotate it on ironcart.dev as well.

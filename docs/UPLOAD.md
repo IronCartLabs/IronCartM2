@@ -344,6 +344,43 @@ malformed admin-config one — the upload payload simply omits the
 `license_blob` field and the operator sees the existing free-tier
 upgrade nag.
 
+## Settings dumps and `config.php`
+
+The module marks the upload token, the license blob and the Recon connection
+key as sensitive. `bin/magento app:config:dump` therefore leaves them out of
+`app/etc/config.php`, the file most stores commit to Git. Magento writes the
+values from the database to `app/etc/env.php` on the server where you run the
+dump, still encrypted.
+
+After a dump, Magento suggests `CONFIG__DEFAULT__...` environment variables
+for sensitive settings. Do not put a plain token or license there: the module
+expects an encrypted value in those. Use `IRONCART_SCAN_UPLOAD_TOKEN`,
+`IRONCART_SCAN_LICENSE_BLOB` and `IRONCART_RECON_CONNECTION_KEY` instead.
+
+### Removing a token or license that is already in `config.php`
+
+Releases up to 1.7.0 did not mark the token and the license as sensitive, so
+a dump wrote both to `config.php`, encrypted with the store's key. They keep
+working after the upgrade, and they stay in the file until you remove them:
+
+1. First set the values outside `config.php`, on the server where you run the
+   dump and on every server that gets the file from your repository. Either
+   use the environment variables above, or store them in that server's
+   `env.php`, which wins over `config.php`:
+
+   ```bash
+   bin/magento config:set --lock-env ironcart_scan/upload/token '<token>'
+   bin/magento config:set --lock-env ironcart_scan/license/blob '<license blob>'
+   ```
+
+   **Do not skip this.** The next dump removes the values from `config.php`
+   and does not copy them anywhere. A server without the values elsewhere then
+   uses those in its own database, which can be older. If there are none,
+   uploads stop or go out without the license.
+2. Run `bin/magento app:config:dump` again and commit the new `config.php`.
+3. If anyone else could read the file, replace the token and the license. The
+   old values stay in the Git history.
+
 ## Disabling
 
 Set `ironcart_scan/upload/enabled` to `No` in admin. The next

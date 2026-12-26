@@ -668,6 +668,17 @@ jobs:
           MAGENTO_SRC_HOST: ${{ github.workspace }}/.magento
         run: bash tests/sandbox/recon-push-integration.sh
 
+      - name: "Assert app:config:dump keeps the secrets out of config.php (#277)"
+        # Runs the real dump with the upload token, the licence and the Recon
+        # key set, then the upgrade of a store that already has them in
+        # config.php. The values are made up and nothing is sent.
+        working-directory: module
+        timeout-minutes: 10
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+          MAGENTO_SRC_HOST: ${{ github.workspace }}/.magento
+        run: bash tests/sandbox/config-dump-integration.sh
+
       - name: Run ironcart:scan and assert exit 0 + valid JSON
         working-directory: module
         env:
@@ -1759,6 +1770,17 @@ jobs:
           PHP_VERSION: ${{ matrix.php }}
           MAGENTO_SRC_HOST: ${{ github.workspace }}/.magento
         run: bash tests/sandbox/recon-push-integration.sh
+
+      - name: "Assert app:config:dump keeps the secrets out of config.php (#277)"
+        # Runs the real dump with the upload token, the licence and the Recon
+        # key set, then the upgrade of a store that already has them in
+        # config.php. The values are made up and nothing is sent.
+        working-directory: module
+        timeout-minutes: 10
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+          MAGENTO_SRC_HOST: ${{ github.workspace }}/.magento
+        run: bash tests/sandbox/config-dump-integration.sh
 
       - name: Run ironcart:scan and assert exit 0 + valid JSON
         working-directory: module
