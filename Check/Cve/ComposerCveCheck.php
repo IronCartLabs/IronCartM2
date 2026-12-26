@@ -190,7 +190,7 @@ class ComposerCveCheck implements CheckInterface
             }
 
             $rawFindings = $response['findings'] ?? null;
-            if (!is_array($rawFindings)) {
+            if (!is_array($rawFindings) || !array_is_list($rawFindings)) {
                 return [$this->fallbackFinding('unexpected response shape (no findings array)')];
             }
 

@@ -18,8 +18,8 @@
  *   - Response body bounded by `MAX_RESPONSE_BYTES` via `WRITEFUNCTION`.
  *     A runaway response can never blow out the scanner process.
  *   - Response body is parsed for `view_url` (2xx) or `upgrade_url` (402)
- *     ONLY, and only an https:// URL is accepted. Other server-side fields
- *     are deliberately discarded — the client never echoes a server message
+ *     ONLY, and only an https:// URL on the upload host is accepted. Other
+ *     server-side fields are deliberately discarded — the client never echoes a server message
  *     verbatim, so we can't accidentally render a stack trace from a misconfigured
  *     IronCartWeb instance into the operator's terminal.
  *   - One retry on 5xx / transport timeout, then fail. No retry on 4xx — those
@@ -109,10 +109,10 @@ class CurlUploadClient implements UploadClient
         }
 
         // Single retry on 5xx / transport timeout. No retry on 4xx.
-        $result = $this->postOnce($url, $body, $bearerToken, $userAgent);
+        $result = $this->postOnce($url, $body, $bearerToken, $userAgent, $allowedHost);
         if ($this->shouldRetry($result)) {
             usleep(self::RETRY_BACKOFF_USECONDS);
-            $result = $this->postOnce($url, $body, $bearerToken, $userAgent);
+            $result = $this->postOnce($url, $body, $bearerToken, $userAgent, $allowedHost);
         }
 
         return $result;
@@ -125,7 +125,8 @@ class CurlUploadClient implements UploadClient
         string $url,
         string $body,
         string $bearerToken,
-        string $userAgent
+        string $userAgent,
+        string $allowedHost
     ): UploadClientResult {
         $ch = curl_init();
         if (!$ch instanceof CurlHandle) {
@@ -195,7 +196,7 @@ class CurlUploadClient implements UploadClient
         }
 
         if ($httpCode >= 200 && $httpCode < 300) {
-            $viewUrl = $this->extractUrl($bodyBuf, 'view_url');
+            $viewUrl = $this->extractUrl($bodyBuf, 'view_url', $allowedHost);
             return new UploadClientResult($httpCode, $viewUrl, UploadClientResult::CATEGORY_OK);
         }
 
@@ -208,7 +209,7 @@ class CurlUploadClient implements UploadClient
         // discard the body to avoid leaking a stack trace from a misconfigured
         // ingest instance.
         $upgradeUrl = $category === UploadClientResult::CATEGORY_QUOTA_EXCEEDED
-            ? $this->extractUrl($bodyBuf, 'upgrade_url')
+            ? $this->extractUrl($bodyBuf, 'upgrade_url', $allowedHost)
             : null;
 
         return new UploadClientResult($httpCode, null, $category, $upgradeUrl);
@@ -252,11 +253,12 @@ class CurlUploadClient implements UploadClient
      * `upgrade_url` on a 402. Nothing else in the body is ever shown, so a
      * stack trace from a misconfigured server cannot reach the terminal.
      *
-     * The value goes to a terminal and a log file. Only an https:// URL made
-     * of URL characters passes, which keeps out `javascript:` links, escape
-     * sequences, line breaks and Symfony Console tags.
+     * The value goes to a terminal and a log file. It must be an https:// URL
+     * on the host the upload went to, without a user part, so it cannot send
+     * the operator to another site. Only URL characters pass, which keeps out
+     * escape sequences, line breaks and Symfony Console tags.
      */
-    private function extractUrl(string $body, string $key): ?string
+    private function extractUrl(string $body, string $key, string $allowedHost): ?string
     {
         try {
             $decoded = json_decode($body, true, 8, JSON_THROW_ON_ERROR);
@@ -265,8 +267,9 @@ class CurlUploadClient implements UploadClient
         }
         $url = is_array($decoded) ? ($decoded[$key] ?? null) : null;
 
-        return is_string($url) && preg_match('~^https://[\w.\-\~:/?#\[\]@!$&\'()*+,;=%]{1,2000}$~iD', $url) === 1
-            ? $url
-            : null;
+        $pattern = '~^https://' . preg_quote($allowedHost, '~')
+            . '/[\w.\-\~:/?#\[\]@!$&\'()*+,;=%]{0,2000}$~iD';
+
+        return is_string($url) && preg_match($pattern, $url) === 1 ? $url : null;
     }
 }

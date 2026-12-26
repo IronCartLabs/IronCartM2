@@ -48,6 +48,7 @@ foreach ([
     '200' => 'CVE-2099-0001',
     '200 malformed' => null,
     '200 html' => null,
+    '200 object' => null,
     '200 large' => null,
     '302' => null,
     '400' => null,
@@ -63,23 +64,26 @@ foreach ([
     ]);
 }
 
+// Links the module must not show, as view_url (201) and upgrade_url (402).
+$badLinks = [];
+foreach (['http', 'escape', 'newline', 'other-host', 'user-part', 'host-suffix'] as $kind) {
+    $badLinks["201 {$kind}"] = ['ok', null, null, 1];
+    $badLinks["402 {$kind}"] = ['quota_exceeded', null, null, 1];
+}
+
 $upload = static fn () => (new CurlUploadClient())
     ->post('https://ironcart.dev/api/scan/ingest', ['schema_version' => '1'], 'token', 'probe', 'ironcart.dev');
 foreach ([
     // case => [category, view_url, upgrade_url, number of requests]
     '201' => ['ok', 'https://ironcart.dev/scan/stub-view', null, 1],
     '201 malformed' => ['ok', null, null, 1],
-    '201 http-url' => ['ok', null, null, 1],
-    '201 escape-url' => ['ok', null, null, 1],
     // The server took the upload, so it must not be sent again.
     '201 large' => ['ok', null, null, 1],
     '302' => ['other', null, null, 1],
     '401' => ['auth', null, null, 1],
     '402' => ['quota_exceeded', null, 'https://ironcart.dev/pricing?from=stub', 1],
-    '402 http-url' => ['quota_exceeded', null, null, 1],
-    '402 escape-url' => ['quota_exceeded', null, null, 1],
     '500' => ['server', null, null, 2],
-] as $case => $expected) {
+] + $badLinks as $case => $expected) {
     [$result, $requests, $echoed] = $call((string) $case, $upload);
     $check("CurlUploadClient, {$case}", [...$expected, 0], [
         $result->category,

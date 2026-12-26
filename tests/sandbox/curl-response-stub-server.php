@@ -51,6 +51,16 @@ $findings = static function (string $body): array {
     return [];
 };
 
+/** Links the module must not show. */
+$urls = [
+    'http' => 'http://ironcart.dev/x',
+    'escape' => "https://ironcart.dev/\u{1b}[31m",
+    'newline' => "https://ironcart.dev/\n",
+    'other-host' => 'https://other.example/scan/x',
+    'user-part' => 'https://ironcart.dev@other.example/x',
+    'host-suffix' => 'https://ironcart.dev.other.example/x',
+];
+
 while (true) {
     // False when the client refuses the certificate; keep serving.
     $client = @stream_socket_accept($server, -1);
@@ -90,10 +100,10 @@ while (true) {
         // Valid JSON over the cap of both clients (256 KiB and 5 MiB).
         $reply = json_encode(['findings' => [], 'view_url' => 'https://ironcart.dev/scan/large',
             'padding' => str_repeat('x', 6 * 1024 * 1024)]);
-    } elseif ($kind === 'http-url') {
-        $reply = json_encode(['view_url' => 'http://ironcart.dev/x', 'upgrade_url' => 'http://ironcart.dev/x']);
-    } elseif ($kind === 'escape-url') {
-        $reply = json_encode(['view_url' => "https://ironcart.dev/\u{1b}[31m", 'upgrade_url' => "https://ironcart.dev/\n"]);
+    } elseif ($kind === 'object') {
+        $reply = '{"findings": {}}';
+    } elseif (isset($urls[$kind])) {
+        $reply = json_encode(['view_url' => $urls[$kind], 'upgrade_url' => $urls[$kind]]);
     } elseif ($status === '503') {
         $reply = json_encode(['error' => 'Not every package could be looked up',
             'not_looked_up' => [['name' => 'magento/product-community-edition', 'version' => '2.4.7']]]);

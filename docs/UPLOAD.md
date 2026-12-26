@@ -92,7 +92,10 @@ Notes on the shape:
 - `evidence` is whatever the check recorded, minus admin usernames
   and anything derived from them (next section). It can include file
   paths, config values and admin user IDs (IC-012). For the admin audit
-  (IC-014) only counts and flags are sent.
+  (IC-014) only counts and flags are sent. For IC-061, the names of
+  packages the CVE lookup could not check stay in the local report and
+  only their number is sent. The complete package list, those names
+  included, is still sent as `store.composer_packages`.
 
 The request also carries your upload token in the `Authorization`
 header.

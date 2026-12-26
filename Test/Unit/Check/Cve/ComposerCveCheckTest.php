@@ -155,6 +155,31 @@ class ComposerCveCheckTest extends TestCase
         );
     }
 
+    /**
+     * @dataProvider unusableFindings
+     */
+    public function testEmitsFallbackWhenFindingsIsNotAList(mixed $value): void
+    {
+        $lockPath = $this->writeLock([['name' => 'vendor/pkg', 'version' => '1.0.0']]);
+        $proxy = new FakeCveProxyClient([['findings' => $value]]);
+
+        $findings = $this->makeCheck($lockPath, $proxy, enabled: true)->run();
+
+        self::assertSame(['IC-061'], array_column($findings, 'id'));
+    }
+
+    /**
+     * @return array<string,array{mixed}>
+     */
+    public static function unusableFindings(): array
+    {
+        return [
+            'null' => [null],
+            'text' => ['none'],
+            'object' => [['0x' => ['package' => 'vendor/pkg', 'advisory_id' => 'GHSA-x']]],
+        ];
+    }
+
     public function testEmitsFallbackOnMissingFindingsArray(): void
     {
         $lockPath = $this->writeLock([
