@@ -27,10 +27,10 @@ bin/magento ironcart:scan --format=json --output=./ironcart-scan.json
 
 The report has five top-level keys: `schema_version`, `generated_at`, `magento` (version and edition), `summary` (finding counts by severity) and `findings`. Each finding has an `id`, `title`, `severity`, `evidence` and `remediation_url`.
 
-This `summary` is real output from the CI sandbox: a freshly installed Magento Open Source 2.4.8-p2 on PHP 8.4, with the module installed by `composer require` ([CI run 43804470324](https://github.com/IronCartLabs/IronCartM2/actions/runs/43804470324), commit `b7bd65d`). CI logs the summary only, so no individual findings are reproduced here.
+This `summary` is real output from the CI sandbox: a freshly installed Magento Open Source 2.4.8-p2 on PHP 8.4, with the module installed by `composer require` ([CI run 51947873556](https://github.com/IronCartLabs/IronCartM2/actions/runs/51947873556), commit `fe335c9`). CI logs the summary only, so no individual findings are reproduced here.
 
 ```json
-{"critical": 9, "high": 6, "medium": 2, "low": 3, "info": 1}
+{"critical": 11, "high": 5, "medium": 2, "low": 3, "info": 2}
 ```
 
 **Docs and landing page:** [ironcart.dev/magento-security-scanner][landing]. Per-check reference: [ironcart.dev/docs/checks][checks].
@@ -112,7 +112,7 @@ The check inventory, in stable ID order. Each ID links to its reference page on 
 | [IC-911] | medium / low | Hyva    | Hyvä Checkout CSP whitelist contains hashes not present in the installed checkout version (medium); manifest unavailable for installed version (low) |
 | [IC-912] | high / medium | Hyva   | `hyva-themes/*` composer package installed below the bundled min-version floor (high when the floor is security-tagged, medium otherwise) |
 | [IC-913] | medium   | Hyva        | Hyvä theme template references Alpine.js from a public JS CDN (jsdelivr / unpkg / cdnjs / esm.sh / jspm / skypack) instead of a vendored asset |
-| [IC-921] | medium   | PwaStudio   | GraphQL introspection enabled (`graphql/validation/disable_introspection = 0`) while `MAGE_MODE=production` |
+| [IC-921] | medium   | PwaStudio   | GraphQL introspection enabled (`graphql/disable_introspection` is missing or off in `app/etc/env.php`) while `MAGE_MODE=production` |
 | [IC-922] | medium   | PwaStudio   | GraphQL `queryDepth` / `queryComplexity` DI arguments raised above Magento's own defaults (depth > 20; complexity > 300 up to 2.4.7, > 1000 from 2.4.8), or depth limit disabled |
 | [IC-923] | high     | PwaStudio   | GraphQL `web/graphql/cors_allowed_origins` contains a wildcard (`*`, `null`, or `*.example.com`) |
 | IC-200 | high     | Integrity   | `app/etc/env.php` file mode is not `0640` or stricter |
@@ -246,7 +246,7 @@ The notice clears automatically the next time the queued rows drain to a termina
 
 ## Compatibility
 
-- **CI-tested:** Magento 2.4.7 (on PHP 8.2 and 8.3), Magento 2.4.8 (on PHP 8.4), and Magento 2.4.9 (on PHP 8.4 and 8.5, added in [#196](https://github.com/IronCartLabs/IronCartM2/issues/196)). A dedicated PHP 8.5 surface-validation job (`php -l` + phpcs Magento2) also runs on every PR
+- **CI-tested:** Magento 2.4.7 (on PHP 8.2), Magento 2.4.8 (on PHP 8.3 and 8.4), and Magento 2.4.9 (on PHP 8.4 and 8.5, added in [#196](https://github.com/IronCartLabs/IronCartM2/issues/196)). A dedicated PHP 8.5 surface-validation job (`php -l` + phpcs Magento2) also runs on every PR
 - **Community-supported only (no CI):** Magento 2.4.4, 2.4.5, 2.4.6 — Adobe's [lifecycle policy](https://experienceleague.adobe.com/en/docs/commerce-operations/release/planning/lifecycle-policy) marks these end-of-life, and their composer metapackages now carry an unresolvable `sebastian/comparator` constraint conflict with current PHPUnit 9.6 patch releases (see [#178](https://github.com/IronCartLabs/IronCartM2/issues/178)). The module's runtime code still targets Magento 2.4.4+ — installs may still work on legacy versions, but we no longer gate releases on them
 - PHP 8.1, 8.2, 8.3, 8.4, 8.5
 - Adobe Commerce and Magento Open Source
@@ -255,11 +255,11 @@ The notice clears automatically the next time the queued rows drain to a termina
 
 | Magento  | PHP 8.1 | PHP 8.2 | PHP 8.3 | PHP 8.4 | PHP 8.5 |
 |----------|---------|---------|---------|---------|---------|
-| 2.4.7    | yes     | CI      | CI      | n/a     | n/a     |
-| 2.4.8    | n/a     | yes     | yes     | CI      | n/a     |
+| 2.4.7    | yes     | CI      | yes     | n/a     | n/a     |
+| 2.4.8    | n/a     | yes     | CI      | CI      | n/a     |
 | 2.4.9    | n/a     | n/a     | yes     | CI      | CI      |
 
-Legend: **CI** = exercised in `.github/workflows/ci.yml` on every PR; **yes** = `composer install` resolves cleanly per the widened `composer.json` constraints; **n/a** = combination not supported by Adobe for the given Magento minor.
+Legend: **CI** = exercised in `.github/workflows/ci.yml` on every push to `main`, once a week, and on PRs labelled `v0` (2.4.8 on PHP 8.4 runs on every PR); **yes** = `composer install` resolves cleanly per the widened `composer.json` constraints; **n/a** = combination not supported by Adobe for the given Magento minor.
 
 Magento 2.4.9 dropped PHP 8.1 / 8.2 (its platform constraint is `~8.3.0||~8.4.0||~8.5.0`, verified against the [`2.4.9` tag](https://github.com/magento/magento2/blob/2.4.9/composer.json)); the module keeps its PHP 8.1 / 8.2 arms for the older Magento lines.
 
@@ -282,14 +282,14 @@ Run `make sandbox` for a one-command Magento 2 install with this module symlinke
 
 Three layers of automated coverage run in CI on every PR (`.github/workflows/ci.yml`):
 
-- **Unit tests** — `Test/Unit/**` via PHPUnit on PHP 8.1 / 8.2 / 8.3. No Magento source needed; the CI cell strips `magento/framework` from `composer.json` before installing so the Magento-free `Test/Unit/Report/**` slice runs cleanly. Magento-typed test subtrees (`Test/Unit/Check/**`) are validated end-to-end by the integration cells below.
+- **Unit tests** — all of `Test/Unit/**` via PHPUnit on PHP 8.1 / 8.2 / 8.3 / 8.4. No Magento source needed; the CI cell strips `magento/framework` from `composer.json` before installing.
 - **Lint** — `magento/magento-coding-standard` ^32 (phpcs) + phpstan level 6 against the pure-PHP report builder slice.
 - **Integration sandbox cells** — docker-compose Magento sandbox (MariaDB + OpenSearch + Redis + `markoshust/magento-php` pinned to a sha256 digest) booted by three cells:
   - `integration` — default **Luma** storefront; runs `bin/magento ironcart:scan --format=json` and asserts the v0 report shape (`schema_version`, `findings`, `summary`) plus the IC-072 composer-lock baseline.
-  - `integration-hyva` — adds `hyva-themes/magento2-theme-module` and plants an IC-913 CDN-Alpine fixture template under `app/design/frontend/`, then runs `tests/sandbox/hyva-integration.php` to assert IC-910..IC-913 and the CheckRegistry wiring.
-  - `integration-pwa` — plants PWA Studio detection fixtures (`package.json` + `pwa-studio.config.json` markers; no npm install) and pre-configures the GraphQL admin knobs IC-921 / IC-922 / IC-923 read, then runs `tests/sandbox/pwa-integration.php` to assert the PWA pack fires end-to-end.
+  - `integration-hyva` — adds `hyva-themes/magento2-theme-module` and asserts that the scan still runs and keeps the v0 report shape.
+  - `integration-composer` — installs the module with `composer require`, as merchants do, and asserts that it is registered once.
 
-  All three integration cells are gated on the `INTEGRATION_ENABLED` repo variable (Magento composer auth wiring lives in repo secrets — see [#18](https://github.com/IronCartLabs/IronCartM2/issues/18)). Pinned to Magento 2.4.7-p5 / PHP 8.3 on PR runs; the full Magento 2.4.7 × PHP 8.2/8.3 matrix runs on pushes to `main` or PRs labelled `v0`. Legacy 2.4.4–2.4.6 cells were dropped in [#178](https://github.com/IronCartLabs/IronCartM2/issues/178) — see the Compatibility section above for why.
+  All three integration cells are gated on the `INTEGRATION_ENABLED` repo variable (Magento composer auth wiring lives in repo secrets — see [#18](https://github.com/IronCartLabs/IronCartM2/issues/18)). Pinned to Magento 2.4.8-p2 / PHP 8.4 on PR runs; the full matrix (2.4.7-p5 on PHP 8.2, 2.4.8-p2 on PHP 8.3 and 8.4, 2.4.9 on PHP 8.4 and 8.5) runs on pushes to `main`, once a week, and on PRs labelled `v0`. Legacy 2.4.4–2.4.6 cells were dropped in [#178](https://github.com/IronCartLabs/IronCartM2/issues/178) — see the Compatibility section above for why.
 
 ## Security
 
