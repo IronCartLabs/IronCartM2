@@ -12,9 +12,9 @@ declare(strict_types=1);
 namespace IronCart\Scan\Test\Unit\Check\Runtime\Csp;
 
 use IronCart\Scan\Check\Runtime\Csp\CspProbeRunner;
+use IronCart\Scan\Check\Support\StorefrontStore;
 use Magento\Framework\Module\ModuleListInterface;
 use Magento\Store\Model\Store;
-use Magento\Store\Model\StoreManagerInterface;
 use PHPUnit\Framework\TestCase;
 
 class CspProbeRunnerTest extends TestCase
@@ -23,7 +23,7 @@ class CspProbeRunnerTest extends TestCase
     {
         $client = new FakeCspProbeClient(null);
         $runner = new CspProbeRunner(
-            $this->storeManagerWithBaseUrl('http://example.com/'),
+            $this->storefrontWithBaseUrl('http://example.com/'),
             $this->moduleListReturning('0.2.0'),
             $client
         );
@@ -42,7 +42,7 @@ class CspProbeRunnerTest extends TestCase
     {
         $client = new FakeCspProbeClient(null);
         $runner = new CspProbeRunner(
-            $this->storeManagerWithBaseUrl('https://www.example.com/'),
+            $this->storefrontWithBaseUrl('https://www.example.com/'),
             $this->moduleListReturning('0.2.0'),
             $client
         );
@@ -61,7 +61,7 @@ class CspProbeRunnerTest extends TestCase
             'content-security-policy' => "default-src 'self'",
         ]);
         $runner = new CspProbeRunner(
-            $this->storeManagerWithBaseUrl('http://127.0.0.1/'),
+            $this->storefrontWithBaseUrl('http://127.0.0.1/'),
             $this->moduleListReturning('0.2.0'),
             $client
         );
@@ -84,7 +84,7 @@ class CspProbeRunnerTest extends TestCase
             'content-security-policy' => "default-src 'self'",
         ]);
         $runner = new CspProbeRunner(
-            $this->storeManagerWithBaseUrl('http://127.0.0.1/'),
+            $this->storefrontWithBaseUrl('http://127.0.0.1/'),
             $this->moduleListReturning('0.2.0'),
             $client
         );
@@ -100,7 +100,7 @@ class CspProbeRunnerTest extends TestCase
     {
         $client = new FakeCspProbeClient(null); // transport failure
         $runner = new CspProbeRunner(
-            $this->storeManagerWithBaseUrl('http://127.0.0.1/'),
+            $this->storefrontWithBaseUrl('http://127.0.0.1/'),
             $this->moduleListReturning('0.2.0'),
             $client
         );
@@ -115,7 +115,7 @@ class CspProbeRunnerTest extends TestCase
     {
         $client = new FakeCspProbeClient(null);
         $runner = new CspProbeRunner(
-            $this->storeManagerWithBaseUrl(''),
+            $this->storefrontWithBaseUrl(''),
             $this->moduleListReturning('0.2.0'),
             $client
         );
@@ -132,7 +132,7 @@ class CspProbeRunnerTest extends TestCase
             'content-security-policy-report-only' => "default-src 'self'; report-uri /csp",
         ]);
         $runner = new CspProbeRunner(
-            $this->storeManagerWithBaseUrl('http://127.0.0.1/'),
+            $this->storefrontWithBaseUrl('http://127.0.0.1/'),
             $this->moduleListReturning('0.2.0'),
             $client
         );
@@ -151,7 +151,7 @@ class CspProbeRunnerTest extends TestCase
     {
         $client = new FakeCspProbeClient([]);
         $runner = new CspProbeRunner(
-            $this->storeManagerWithBaseUrl('http://10.0.0.5/'),
+            $this->storefrontWithBaseUrl('http://10.0.0.5/'),
             $this->moduleListReturning('9.9.9-rc.1'),
             $client
         );
@@ -164,15 +164,15 @@ class CspProbeRunnerTest extends TestCase
         );
     }
 
-    private function storeManagerWithBaseUrl(string $url): StoreManagerInterface
+    private function storefrontWithBaseUrl(string $url): StorefrontStore
     {
         $store = $this->createMock(Store::class);
         $store->method('getBaseUrl')->willReturn($url);
 
-        $manager = $this->createMock(StoreManagerInterface::class);
-        $manager->method('getStore')->willReturn($store);
+        $storefront = $this->createMock(StorefrontStore::class);
+        $storefront->method('get')->willReturn($store);
 
-        return $manager;
+        return $storefront;
     }
 
     private function moduleListReturning(string $version): ModuleListInterface

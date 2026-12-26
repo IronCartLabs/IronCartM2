@@ -68,6 +68,10 @@ Notes on the shape:
 - `store.base_url` is normalised to lowercase host with no trailing
   slash. The server disambiguates uploads by `(account_id, base_url)`,
   so a stable canonical form is required.
+- `store.base_url` is the storefront URL, never a custom admin URL
+  (**Stores > Configuration > Advanced > Admin > Admin Base URL**). It
+  is read for the default store view, both from the command line and in a
+  scheduled upload.
 - `store.magento_edition` is lowercased — `community`, `enterprise`, or
   `cloud`.
 - Findings preserve the v0 evidence shape but with the canonical key

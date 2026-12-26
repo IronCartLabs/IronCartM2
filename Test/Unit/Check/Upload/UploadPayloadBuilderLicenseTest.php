@@ -19,6 +19,7 @@ namespace IronCart\Scan\Test\Unit\Check\Upload;
 use IronCart\Scan\Check\License\LicenseConfig;
 use IronCart\Scan\Check\License\LicenseVerifier;
 use IronCart\Scan\Check\PatchLevel\ComposerLockReader;
+use IronCart\Scan\Check\Support\StorefrontStore;
 use IronCart\Scan\Check\Upload\UploadPayloadBuilder;
 use IronCart\Scan\Model\ModuleVersion;
 use Magento\Framework\App\Config\ScopeConfigInterface;
@@ -185,6 +186,7 @@ class UploadPayloadBuilderLicenseTest extends TestCase
             $lockReader,
             $scope,
             $this->createConfiguredMock(ModuleVersion::class, ['get' => 'test-module-version']),
+            $this->createMock(StorefrontStore::class),
             $licenseConfig
         );
     }

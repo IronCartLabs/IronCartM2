@@ -16,9 +16,9 @@ declare(strict_types=1);
 namespace IronCart\Scan\Test\Unit\Check\Runtime\Csp;
 
 use IronCart\Scan\Check\Runtime\Csp\CspProbeRunner;
+use IronCart\Scan\Check\Support\StorefrontStore;
 use Magento\Framework\Module\ModuleListInterface;
 use Magento\Store\Model\Store;
-use Magento\Store\Model\StoreManagerInterface;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -51,7 +51,7 @@ final class CspCheckTestHelper
         string $baseUrl = 'http://127.0.0.1/'
     ): CspProbeRunner {
         return new CspProbeRunner(
-            $this->storeManagerWithBaseUrl($baseUrl),
+            $this->storefrontWithBaseUrl($baseUrl),
             $this->moduleListReturning('0.2.0'),
             new FakeCspProbeClient($headers)
         );
@@ -64,13 +64,13 @@ final class CspCheckTestHelper
     public function unconfiguredRunner(): CspProbeRunner
     {
         return new CspProbeRunner(
-            $this->storeManagerWithBaseUrl('http://example.com/'),
+            $this->storefrontWithBaseUrl('http://example.com/'),
             $this->moduleListReturning('0.2.0'),
             new FakeCspProbeClient(null)
         );
     }
 
-    private function storeManagerWithBaseUrl(string $url): StoreManagerInterface
+    private function storefrontWithBaseUrl(string $url): StorefrontStore
     {
         // Mocked against Store (concrete model) rather than the
         // StoreInterface API interface because `getBaseUrl()` is declared
@@ -78,10 +78,10 @@ final class CspCheckTestHelper
         $store = ($this->createMock)(Store::class);
         $store->method('getBaseUrl')->willReturn($url);
 
-        $manager = ($this->createMock)(StoreManagerInterface::class);
-        $manager->method('getStore')->willReturn($store);
+        $storefront = ($this->createMock)(StorefrontStore::class);
+        $storefront->method('get')->willReturn($store);
 
-        return $manager;
+        return $storefront;
     }
 
     private function moduleListReturning(string $version): ModuleListInterface

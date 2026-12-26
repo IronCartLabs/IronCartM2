@@ -738,6 +738,30 @@ jobs:
           MAGENTO_SRC_HOST: ${{ github.workspace }}/.magento
         run: bash tests/sandbox/cron-schedule-integration.sh
 
+      - name: "Assert a custom admin URL never reaches the upload payload (#266)"
+        # Stores the values "Use Custom Admin URL" saves for store 0, then
+        # scans and builds the payload with the admin store current, as
+        # Magento cron does. Nothing is sent.
+        working-directory: module
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+          MAGENTO_SRC_HOST: ${{ github.workspace }}/.magento
+        run: |
+          set -euo pipefail
+          docker compose -f tests/sandbox/docker-compose.yml exec -T mariadb mariadb -umagento -pmagento magento -e "
+            INSERT INTO core_config_data (scope, scope_id, path, value) VALUES
+              ('stores', 0, 'web/secure/base_url', 'https://backoffice.example.net/'),
+              ('stores', 0, 'web/unsecure/base_url', 'https://backoffice.example.net/'),
+              ('stores', 0, 'web/secure/base_link_url', 'https://backoffice.example.net/'),
+              ('stores', 0, 'web/unsecure/base_link_url', 'https://backoffice.example.net/')"
+          docker compose -f tests/sandbox/docker-compose.yml exec -T magento bash -lc '
+            set -euo pipefail
+            cd /var/www/html
+            bin/magento cache:flush
+            php app/code/IronCart/Scan/tests/sandbox/custom-admin-url-integration.php \
+              /var/www/html http://magento.test backoffice.example.net
+          '
+
       - name: Surface sandbox logs on failure
         if: failure()
         working-directory: module
