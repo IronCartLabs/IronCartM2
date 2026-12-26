@@ -3,20 +3,38 @@
 /**
  * IronCart_Scan — IC-922: GraphQL query depth / complexity limits.
  *
- * Magento's GraphQL stack ships two backpressure knobs that are the
- * primary defence against expensive nested queries used in CPU-DoS
- * patterns against PWA Studio storefronts:
+ * Magento's GraphQL stack has two limits that are the primary defence
+ * against expensive nested queries used in CPU-DoS patterns against PWA
+ * Studio storefronts: a maximum query depth and a maximum query complexity.
+ * Either one switched off, or raised absurdly high (e.g. `100000`), lets a
+ * single unauthenticated `/graphql` POST consume disproportionate server
+ * time.
  *
- *   - `graphql/validation/maximum_query_depth`
- *   - `graphql/validation/maximum_query_complexity`
+ * Where the limits live. They are not config paths: there is no
+ * `graphql/validation/maximum_query_depth` or `..._complexity` in Magento
+ * 2.4.4 through 2.4.7. They are constructor arguments of
+ * `Magento\Framework\GraphQl\Query\QueryComplexityLimiter`, set in
+ * `Magento_GraphQl`'s `etc/di.xml`:
  *
- * Either of them missing (or set absurdly high — e.g. `100000`) lets
- * a single unauthenticated `/graphql` POST consume disproportionate
- * server time. The check reads the two values via `ScopeConfigInterface`
- * and compares them against safe defaults aligned with Magento's
- * `app/code/Magento/GraphQl/etc/config.xml` 2.4.7+ shipping values
- * (depth ≤ 20, complexity ≤ 300). Values above those (or unset) emit
- * one MEDIUM finding describing the gap.
+ *     <argument name="queryDepth" xsi:type="number">20</argument>
+ *     <argument name="queryComplexity" xsi:type="number">300</argument>
+ *
+ * A stock install therefore always enforces 20 / 300. The only way to
+ * change them is a `di.xml` in another module, and that is what this check
+ * looks for: it asks the object manager configuration for the merged
+ * arguments of that type and compares them with the shipped values.
+ *
+ * Zero is not the same for both. A depth of `0` switches the depth rule off
+ * (`QuerySecurityRule::DISABLED` in webonyx/graphql-php), so it is reported
+ * as disabled. A complexity of `0` does the opposite: Magento's own field
+ * count pre-check (`QueryComplexityLimiter::validateFieldCount()`) then
+ * rejects every query. That is a broken endpoint, not an exposed one, and
+ * is not reported.
+ *
+ * The merged arguments come back in one of two shapes, depending on whether
+ * DI is compiled: the literal value (`20`), or the compiled form
+ * (`['_v_' => 20]`, see `ObjectManager\Factory\Compiled`). Both are read.
+ * Anything else is reported as "not checked" at `info` rather than guessed.
  *
  * Read-only. Only runs when {@see PwaStudioDetector} reports PWA
  * Studio is present — the same posture is theoretically interesting
@@ -34,10 +52,11 @@ namespace IronCart\Scan\Check\PwaStudio;
 use IronCart\Scan\Check\CheckInterface;
 use IronCart\Scan\Check\Finding;
 use IronCart\Scan\Report\Severity;
-use Magento\Framework\App\Config\ScopeConfigInterface;
+use Magento\Framework\ObjectManager\ConfigInterface;
+use Throwable;
 
 /**
- * IC-922 — GraphQL query depth / complexity limits missing or too high.
+ * IC-922 — GraphQL query depth / complexity limits disabled or too high.
  */
 class GraphQlQueryComplexityCheck implements CheckInterface
 {
@@ -45,20 +64,26 @@ class GraphQlQueryComplexityCheck implements CheckInterface
 
     public const REMEDIATION_URL = 'https://ironcart.dev/docs/checks/IC-922';
 
-    public const CONFIG_MAX_DEPTH = 'graphql/validation/maximum_query_depth';
-    public const CONFIG_MAX_COMPLEXITY = 'graphql/validation/maximum_query_complexity';
+    /**
+     * FQCN of the class that carries the limits. Kept as a string: only
+     * its DI arguments are read, the class itself is never loaded.
+     */
+    public const LIMITER_TYPE = 'Magento\\Framework\\GraphQl\\Query\\QueryComplexityLimiter';
+
+    public const ARGUMENT_DEPTH = 'queryDepth';
+    public const ARGUMENT_COMPLEXITY = 'queryComplexity';
 
     /**
-     * Safe ceilings — anything above these we flag. Aligned with
-     * Magento 2.4.7+ shipping defaults; tightening them further is a
-     * merchant decision, not the scanner's call.
+     * Safe ceilings — anything above these we flag. They are the values
+     * `Magento_GraphQl` ships in 2.4.4 through 2.4.7; tightening them
+     * further is a merchant decision, not the scanner's call.
      */
     public const SAFE_DEPTH_CEILING = 20;
     public const SAFE_COMPLEXITY_CEILING = 300;
 
     public function __construct(
         private readonly PwaStudioDetector $detector,
-        private readonly ScopeConfigInterface $scopeConfig
+        private readonly ConfigInterface $diConfig
     ) {
     }
 
@@ -68,40 +93,47 @@ class GraphQlQueryComplexityCheck implements CheckInterface
             return [];
         }
 
-        $depth = $this->intOrNull($this->scopeConfig->getValue(self::CONFIG_MAX_DEPTH));
-        $complexity = $this->intOrNull($this->scopeConfig->getValue(self::CONFIG_MAX_COMPLEXITY));
+        try {
+            $arguments = $this->diConfig->getArguments(self::LIMITER_TYPE);
+        } catch (Throwable) {
+            $arguments = null;
+        }
 
-        $gaps = [];
-        if ($depth === null || $depth <= 0) {
-            $gaps[] = [
-                'config_path' => self::CONFIG_MAX_DEPTH,
-                'observed' => $depth,
-                'ceiling' => self::SAFE_DEPTH_CEILING,
-                'reason' => 'unset_or_invalid',
-            ];
-        } elseif ($depth > self::SAFE_DEPTH_CEILING) {
-            $gaps[] = [
-                'config_path' => self::CONFIG_MAX_DEPTH,
-                'observed' => $depth,
-                'ceiling' => self::SAFE_DEPTH_CEILING,
-                'reason' => 'above_ceiling',
+        $depth = $this->limit($arguments, self::ARGUMENT_DEPTH);
+        $complexity = $this->limit($arguments, self::ARGUMENT_COMPLEXITY);
+
+        if ($depth === null || $complexity === null) {
+            return [
+                Finding::make(
+                    id: self::ID,
+                    title: 'GraphQL query depth / complexity limits not checked (DI arguments could not be read)',
+                    severity: Severity::INFO,
+                    evidence: [
+                        'status' => 'limits_unreadable',
+                        'di_type' => self::LIMITER_TYPE,
+                        'unreadable_arguments' => array_values(array_filter([
+                            $depth === null ? self::ARGUMENT_DEPTH : null,
+                            $complexity === null ? self::ARGUMENT_COMPLEXITY : null,
+                        ])),
+                    ],
+                    remediationUrl: self::REMEDIATION_URL
+                ),
             ];
         }
 
-        if ($complexity === null || $complexity <= 0) {
-            $gaps[] = [
-                'config_path' => self::CONFIG_MAX_COMPLEXITY,
-                'observed' => $complexity,
-                'ceiling' => self::SAFE_COMPLEXITY_CEILING,
-                'reason' => 'unset_or_invalid',
-            ];
-        } elseif ($complexity > self::SAFE_COMPLEXITY_CEILING) {
-            $gaps[] = [
-                'config_path' => self::CONFIG_MAX_COMPLEXITY,
-                'observed' => $complexity,
-                'ceiling' => self::SAFE_COMPLEXITY_CEILING,
-                'reason' => 'above_ceiling',
-            ];
+        $gaps = [];
+        if ($depth <= 0) {
+            $gaps[] = $this->gap(self::ARGUMENT_DEPTH, $depth, self::SAFE_DEPTH_CEILING, 'disabled');
+        } elseif ($depth > self::SAFE_DEPTH_CEILING) {
+            $gaps[] = $this->gap(self::ARGUMENT_DEPTH, $depth, self::SAFE_DEPTH_CEILING, 'above_ceiling');
+        }
+        if ($complexity > self::SAFE_COMPLEXITY_CEILING) {
+            $gaps[] = $this->gap(
+                self::ARGUMENT_COMPLEXITY,
+                $complexity,
+                self::SAFE_COMPLEXITY_CEILING,
+                'above_ceiling'
+            );
         }
 
         if ($gaps === []) {
@@ -111,9 +143,10 @@ class GraphQlQueryComplexityCheck implements CheckInterface
         return [
             Finding::make(
                 id: self::ID,
-                title: sprintf('%d GraphQL backpressure limit(s) missing or too high', count($gaps)),
+                title: sprintf('%d GraphQL query limit(s) disabled or too high', count($gaps)),
                 severity: Severity::MEDIUM,
                 evidence: [
+                    'di_type' => self::LIMITER_TYPE,
                     'gaps' => $gaps,
                 ],
                 remediationUrl: self::REMEDIATION_URL
@@ -122,21 +155,46 @@ class GraphQlQueryComplexityCheck implements CheckInterface
     }
 
     /**
-     * Coerce a raw scope-config value to an int when possible; return
-     * null when the value is null / empty / non-numeric. Magento
-     * stores ints as strings ("20") so we accept that shape.
+     * Evidence row for one limit that falls short.
+     *
+     * @return array{di_argument:string, observed:int, ceiling:int, reason:string}
      */
-    private function intOrNull(mixed $value): ?int
+    private function gap(string $argument, int $observed, int $ceiling, string $reason): array
     {
-        if ($value === null || $value === '' || $value === false) {
+        return [
+            'di_argument' => $argument,
+            'observed' => $observed,
+            'ceiling' => $ceiling,
+            'reason' => $reason,
+        ];
+    }
+
+    /**
+     * Pull one integer limit out of the merged DI arguments, accepting the
+     * runtime shape (literal) and the compiled shape (`['_v_' => literal]`).
+     * Returns null when the argument is missing or in any other shape.
+     */
+    private function limit(mixed $arguments, string $name): ?int
+    {
+        if (!is_array($arguments) || !array_key_exists($name, $arguments)) {
             return null;
         }
+
+        $value = $arguments[$name];
+        if (is_array($value)) {
+            if (!array_key_exists('_v_', $value)) {
+                return null;
+            }
+            $value = $value['_v_'];
+        }
+
         if (is_int($value)) {
             return $value;
         }
-        if (is_string($value) && preg_match('/^-?\d+$/', $value)) {
+        if (is_string($value) && preg_match('/^-?\d+$/', $value) === 1) {
             return (int) $value;
         }
+
         return null;
     }
 }

@@ -230,7 +230,7 @@ bin/magento setup:upgrade
 Platform-widening release. Strictly additive over `1.4.0` from the
 merchant install perspective: no removed or renamed CLI / class /
 config / DI surface, no behavioural changes, no new outbound network
-surface. Adds PHP 8.4 and Magento 2.4.8 (framework 104.x) to the
+surface. Adds PHP 8.4 and Magento 2.4.8 (framework 103.0.8) to the
 supported platform matrix so merchants on the latest Adobe-supported
 stack can `composer require ironcartlabs/magento-scan` without the
 platform-check rejection.
@@ -238,7 +238,7 @@ platform-check rejection.
 ### Changed
 
 - **`composer.json` `require.php`** widened from `~8.1.0||~8.2.0||~8.3.0` to `~8.1.0||~8.2.0||~8.3.0||~8.4.0` ([#154](https://github.com/IronCartLabs/IronCartM2/issues/154)). PHP 8.1 / 8.2 / 8.3 remain supported; attrition off the older lines is a separate decision once merchant telemetry justifies it.
-- **`composer.json` `require.magento/framework`** widened from `^103.0` to `^103.0 || ^104.0` ([#154](https://github.com/IronCartLabs/IronCartM2/issues/154)). Magento 2.4.8 ships `magento/framework` on the 104.x major; 103.x (Magento 2.4.4 – 2.4.7) stays supported.
+- **`composer.json` `require.magento/framework`** widened from `^103.0` to `^103.0 || ^104.0` ([#154](https://github.com/IronCartLabs/IronCartM2/issues/154)). *Correction (2026-11-28, [#243](https://github.com/IronCartLabs/IronCartM2/issues/243)):* this entry originally said Magento 2.4.8 ships `magento/framework` on a 104.x major. It does not. The `magento/magento2` tags pin `magento/framework` 103.0.4 (2.4.4) through 103.0.8 (2.4.8) and 103.0.9 (2.4.9), so every supported Magento line resolves through the `^103.0` arm and the `^104.0` arm matches no released Magento version.
 - **`etc/module.xml` `setup_version`** bumped from `1.4.0` to `1.5.0`. Read at runtime to construct the `IronCart-Scan/<version>` User-Agent on outbound HTTP surfaces.
 - **`composer.json` `extra.module-version`** bumped from `1.4.0` to `1.5.0`. Kept in sync with `etc/module.xml`.
 - **`README.md`** install requirement line now lists PHP 8.4; Compatibility section adds the Magento 2.4.8 / PHP 8.4 CI row and a per-version support matrix table.

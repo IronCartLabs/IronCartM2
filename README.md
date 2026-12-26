@@ -49,7 +49,7 @@ Representative checks:
 - Composer advisories against `composer.lock`
 - Secure cookie and HTTPS configuration
 - Indexer and cron health
-- Core file integrity (SHA-256 against bundled reference manifests)
+- Core file and Composer package integrity against reference manifests. **Not active yet:** no reference manifests ship with the module, so every scan reports IC-071 and IC-073 ("not checked") instead of running these two checks
 - Code-smell pattern scan over `app/code/` (`eval`, dynamic `include`, `preg_replace /e`, etc.)
 - Content-Security-Policy posture probe against the storefront base URL
 - Webhook subscription hygiene (plaintext HTTP, missing signing secret, private-network destinations)
@@ -91,10 +91,10 @@ The check inventory, in stable ID order. Each ID links to its reference page on 
 | [IC-054] | critical | CodeSmell   | `preg_replace` with `/e` modifier, RCE vector |
 | [IC-060] | varies   | Cve         | Composer package CVE cross-reference via `ironcart.dev/api/cve` proxy (opt-in, default OFF; severity from advisory CVSS v3 score) |
 | [IC-061] | low      | Cve         | OSV cross-reference unavailable (IC-060 transport / parse failure fallback) |
-| [IC-070] | high     | FileIntegrity | Core file SHA-256 differs from bundled reference manifest |
-| [IC-071] | low      | FileIntegrity | Core file integrity manifest not available for this Magento version |
-| [IC-072] | high     | FileIntegrity | `composer.lock` package `dist.shasum` differs from reference manifest |
-| [IC-073] | low      | FileIntegrity | Composer integrity manifest not available for this Magento version |
+| [IC-070] | high     | FileIntegrity | Core file SHA-256 differs from the reference manifest. Cannot fire yet: no reference manifest ships with the module |
+| [IC-071] | low      | FileIntegrity | Core file integrity was not checked: no reference manifest for this Magento version and edition. Reported on every scan until manifests ship; a coverage gap, not a pass |
+| [IC-072] | high     | FileIntegrity | `composer.lock` package `dist.shasum` differs from the reference manifest. Cannot fire yet: no reference manifest ships with the module |
+| [IC-073] | low      | FileIntegrity | Composer package integrity was not checked: no reference manifest for this Magento version and edition. Reported on every scan until manifests ship; a coverage gap, not a pass |
 | IC-074 | low      | Integrity   | Recon file-integrity baseline not yet generated. Emitted only with a Recon licence, until `bin/magento recon:integrity:rebaseline` has been run |
 | [IC-080] | high     | Runtime/Csp | Storefront response has no `Content-Security-Policy` header |
 | [IC-081] | medium   | Runtime/Csp | CSP has no `report-uri` / `report-to` directive |
@@ -124,7 +124,7 @@ The **Hyva** pack (IC-910..IC-913) only emits findings when the storefront is de
 
 The **PwaStudio** pack (IC-921..IC-923) only emits findings when PWA Studio is detected — either a `magento/pwa` / `magento/module-pwa` composer package is installed, or the Magento-root `package.json` references `@magento/pwa-studio` / `@magento/venia-ui` / `@magento/peregrine` / `@magento/venia-concept`, or a `pwa-studio.config.json` / `venia.config.json` / `packages/venia-concept/` marker exists at the Magento root. Detection is read-only.
 
-The **CodeSmell** pack scans `<magento_root>/app/code/**/*.php` only. Composer-managed code under `vendor/` is covered by IC-001/IC-002; core code is covered by the file-integrity pack (IC-070..IC-073).
+The **CodeSmell** pack scans `<magento_root>/app/code/**/*.php` only. Composer-managed code under `vendor/` is covered by IC-001/IC-002; core code is the job of the file-integrity pack (IC-070..IC-073), which does not run yet because no reference manifests ship (see the IC-071 / IC-073 rows above), so core code is currently not covered by any check.
 
 Remediation links follow the pattern `https://ironcart.dev/docs/checks/<ID>`.
 
@@ -134,7 +134,7 @@ Every check is **read-only by default**. The module's outbound surface is intent
 
 1. **IC-080..IC-085 CSP posture pack**: issues **one HEAD request to the merchant's own storefront base URL** per scan. Gated by `LoopbackHostGuard` (loopback `localhost` / `127.0.0.1` / `*.localhost` / `::1`, RFC1918 / RFC3927 / RFC4193 private addresses, or exactly the hostname Magento has configured as its base URL; anything else is rejected before any socket is opened). UA `IronCart-Scan/<module-version> (security-posture-check)`, 5s timeout, zero redirects. No outbound calls leave the merchant's infrastructure.
 2. **IC-060 CVE cross-reference**: **opt-in, default OFF.** When the operator enables `ironcart_scan/cve/enabled` in Stores > Configuration > Ironcart > Scan, the check POSTs the installed Composer package list (name + version only; no PII, no domain, no admin username, no IP) to `https://ironcart.dev/api/cve` for OSV.dev cross-referencing. The hardened cURL client asserts the URL host equals `ironcart.dev` *before* opening a socket; it follows zero redirects, constrains protocols to HTTP / HTTPS, sends no cookies, applies a 10s connect / 30s total timeout, and sends UA `IronCart-Scan/<module-version> (cve-cross-reference)`. Transport failure emits one `IC-061` LOW finding and continues the scan. Payloads with > 500 packages are batched into 200-package chunks.
-3. **`bin/magento ironcart:scan --upload`** (optional): one HTTPS POST to `https://ironcart.dev/api/scan/ingest` after a scan, gated by `ironcart_scan/upload/enabled` (default `0`). Host-pinned to `ironcart.dev`, full TLS verification, `FOLLOWLOCATION=0`, HTTPS-only protocol set. Payload contains findings, composer package list, Magento version + edition, and the store base URL; **never** the admin email or any customer / order PII. See [docs/UPLOAD.md](docs/UPLOAD.md).
+3. **`bin/magento ironcart:scan --upload`** (optional): one HTTPS POST to `https://ironcart.dev/api/scan/ingest` after a scan, gated by `ironcart_scan/upload/enabled` (default `0`). Host-pinned to `ironcart.dev`, full TLS verification, `FOLLOWLOCATION=0`, HTTPS-only protocol set. Payload contains findings with their evidence, the composer package list, Magento version + edition, the module version, the store base URL and, if one is configured, the Pro license blob; **never** the admin email, admin usernames or anything derived from them, or any customer / order PII. See [docs/UPLOAD.md](docs/UPLOAD.md).
 4. **Continuous monitoring cron** (optional): Magento cron job `ironcart_scan_upload_cron` runs `bin/magento ironcart:scan --upload` on the operator-configured schedule (default daily at 03:00 store time). Gated by `ironcart_scan/cron/enabled` (default `0`) AND requires the `--upload` flow above to be enabled. **Outbound only**: the merchant store never accepts inbound connections from ironcart.dev. The merchant controls when scans run by editing the schedule in admin. See [Continuous monitoring](#continuous-monitoring-optional) below.
 
 ## Upload to ironcart.dev (optional)
@@ -155,8 +155,8 @@ bin/magento ironcart:scan --upload --format=json
 
 The command prints `Scan uploaded: <view_url>` after a successful upload.
 
-**What gets sent:** scan findings, composer package list, Magento version + edition, store base URL.<br/>
-**What is NEVER sent:** your Magento admin email, customer / order PII, secrets from `app/etc/env.php`, or any session cookies.
+**What gets sent:** every finding (check ID, severity, title, remediation URL and the finding's evidence), the composer package list (names and versions), Magento version + edition, the module version, the store base URL and, if one is configured and valid, your Pro license blob. Evidence is what the check recorded, so it can include file paths, config values and admin user IDs (IC-012). The admin audit (IC-014) is sent as counts and flags only.<br/>
+**What is NEVER sent:** admin usernames or any value derived from them (hashes included), admin login IP addresses or prefixes, your Magento admin email, customer / order PII, secrets from `app/etc/env.php`, or any session cookies. `--include-usernames` only adds usernames to the local report; the upload always leaves them out, and there is no option that sends them.
 
 The free tier allows 3 lifetime uploads. For continuous monitoring, multi-channel notifications, and additional server-side external scan checks, pair the module with a Recon subscription on ironcart.dev.
 
@@ -186,13 +186,11 @@ The module ships a Magento cron job that runs `bin/magento ironcart:scan --uploa
 4. Optionally edit **Schedule (crontab expression)**. Defaults to `0 3 * * *` (daily at 03:00 store-server time). Standard crontab syntax, re-read on every cron tick (no `cron:install` reboot needed).
 5. Save and flush config (`bin/magento cache:flush config`).
 
-Manual trigger for testing:
+The job runs in the `ironcart_scan` cron group, declared in `etc/cron_groups.xml`. Releases v1.2.0 to v1.6.3 shipped without that file, so Magento never scheduled the job and the scheduled scan did not run on those versions ([#243](https://github.com/IronCartLabs/IronCartM2/issues/243)).
 
-```bash
-bin/magento cron:run --group=ironcart_scan
-```
+`bin/magento cron:run --group=ironcart_scan` only runs jobs whose scheduled time has arrived, so it is not a manual trigger. To test the upload now, run `bin/magento ironcart:scan --upload`. To confirm the job is being scheduled, look for `ironcart_scan_upload_cron` rows in the `cron_schedule` table shortly before the scheduled time (Magento schedules 20 minutes ahead).
 
-Each run logs a single success or failure line to `var/log/ironcart_scan.log`:
+Each run logs a single outcome line to `var/log/ironcart_scan.log`:
 
 ```
 [2026-05-17T03:00:01+00:00] ironcart_scan_cron.INFO: IronCart_Scan: cron upload run starting (continuous monitoring).
@@ -205,11 +203,17 @@ If your free-tier quota on ironcart.dev is exhausted, the cron logs an "upgrade 
 [2026-05-17T03:00:04+00:00] ironcart_scan_cron.WARNING: IronCart_Scan: cron upload blocked (upgrade required) {"upgrade_url":"https://ironcart.dev/pricing?from=cron-402","category":"quota_exceeded"}
 ```
 
+If the cron is enabled but **Enable scan upload to ironcart.dev** is No, the scan runs, nothing is sent, and the log says so instead of reporting success:
+
+```
+[2026-05-17T03:00:04+00:00] ironcart_scan_cron.WARNING: IronCart_Scan: cron scan ran but the upload was skipped — Scan Upload is disabled (ironcart_scan/upload/enabled or IRONCART_SCAN_UPLOAD_ENABLED). Nothing was sent to ironcart.dev and the result was not stored. Enable Scan Upload, or turn Continuous Monitoring off.
+```
+
 Full documentation: [ironcart.dev/docs/scanner/continuous-monitoring][continuous-monitoring].
 
 ## Running scans asynchronously
 
-The admin **Run Scan Now** button (Stores > Ironcart > Scans > Run Scan Now) and the continuous-monitoring cron both enqueue scans via Magento's DB message queue rather than running them inline. The queued row is created up-front so the admin grid shows it immediately, then a **queue consumer** picks it up and runs the actual checks.
+The admin **Run Scan Now** button (System > Tools > Security Scans > Run Scan Now) enqueues a scan via Magento's DB message queue rather than running it inline. The queued row is created up-front so the admin grid shows it immediately, then a **queue consumer** picks it up and runs the actual checks. (The continuous-monitoring cron does not use the queue: it runs the scan inline and uploads it, and writes no row to the admin grid.)
 
 As long as Magento's own cron is running (`bin/magento cron:install`, the standard Magento prerequisite), queued scans drain automatically — the module ships its own cron job (`ironcart_scan_consumer_drain`, in `etc/crontab.xml`) that drives `ironcartScanRunConsumer` every minute. **No `app/etc/env.php` changes required.**
 
