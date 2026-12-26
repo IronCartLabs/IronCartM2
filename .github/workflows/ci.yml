@@ -734,8 +734,9 @@ jobs:
         # IC-022 judge the storefront there (#272).
         #
         # IC-022 is checked with the admin store current and from the real
-        # CLI (#283), with storefront HTTPS: off everywhere (as installed),
-        # on for the default website only, and off for that website only.
+        # CLI (#283). The default and the website value always differ, so
+        # reading the wrong one fails. As installed the setting is on:
+        # Magento_Backend's config.xml overrides Magento_Store's 0.
         working-directory: module
         env:
           PHP_VERSION: ${{ matrix.php }}
@@ -760,7 +761,7 @@ jobs:
             ' _ "$2" || failed=1
             docker compose -f tests/sandbox/docker-compose.yml exec -T magento bash -lc '
               cd /var/www/html && bin/magento ironcart:scan --format=json
-            ' > cli.json
+            ' > cli.json || { cat cli.json; exit 1; }
             python3 - "$2" <<'PY' || failed=1
           import json, sys
           findings = json.load(open('cli.json'))['findings']
@@ -777,7 +778,6 @@ jobs:
                 ('default', 0, 'web/secure/use_in_frontend', '$1'),
                 ('websites', 1, 'web/secure/use_in_frontend', '$2')"
           }
-          check_https "as installed" off
           set_https 0 1
           check_https "on for the default website only" on
           set_https 1 0
