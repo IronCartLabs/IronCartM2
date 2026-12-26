@@ -45,11 +45,14 @@ final class StoreScopeFixture
 
     public function scopeConfig(): ScopeConfigInterface
     {
+        $value = fn (string $path, string $scope = 'default', mixed $code = null): ?string => $scope === 'default'
+            ? $this->config['default'][$path] ?? null
+            : $this->storeValue($path, (int) ($code ?? $this->currentStoreId));
+
         $scopeConfig = ($this->createMock)(ScopeConfigInterface::class);
-        $scopeConfig->method('getValue')->willReturnCallback(
-            fn (string $path, string $scope = 'default', mixed $code = null): ?string => $scope === 'default'
-                ? $this->config['default'][$path] ?? null
-                : $this->storeValue($path, (int) ($code ?? $this->currentStoreId))
+        $scopeConfig->method('getValue')->willReturnCallback($value);
+        $scopeConfig->method('isSetFlag')->willReturnCallback(
+            static fn (mixed ...$arguments): bool => (bool) $value(...$arguments)
         );
 
         return $scopeConfig;
