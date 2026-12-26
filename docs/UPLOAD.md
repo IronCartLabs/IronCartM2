@@ -344,6 +344,40 @@ malformed admin-config one — the upload payload simply omits the
 `license_blob` field and the operator sees the existing free-tier
 upgrade nag.
 
+## Settings dumps and `config.php`
+
+The module marks the upload token, the license blob and the Recon connection
+key as sensitive. `bin/magento app:config:dump` therefore leaves them out of
+`app/etc/config.php`, the file most stores commit to Git. Magento writes them
+to `app/etc/env.php` on the server where you run the dump, still encrypted.
+
+After a dump, Magento suggests `CONFIG__DEFAULT__...` environment variables
+for sensitive settings. Do not put a plain token or license there: the module
+expects an encrypted value in those. Use `IRONCART_SCAN_UPLOAD_TOKEN`,
+`IRONCART_SCAN_LICENSE_BLOB` and `IRONCART_RECON_CONNECTION_KEY` instead.
+
+### Removing a token or license that is already in `config.php`
+
+Releases up to 1.7.0 did not mark the token and the license as sensitive, so
+a dump wrote both to `config.php`, encrypted with the store's key. They keep
+working after the upgrade, and they stay in the file until you remove them:
+
+1. On every server that gets `config.php` from your repository, first set the
+   values outside that file. Either use the environment variables above, or
+   store them in that server's `env.php`, which wins over `config.php`:
+
+   ```bash
+   bin/magento config:set --lock-env ironcart_scan/upload/token '<token>'
+   bin/magento config:set --lock-env ironcart_scan/license/blob '<license blob>'
+   ```
+
+   A server where you skip this uses the value in its own database once the
+   file has changed. If there is none, uploads stop or go out without the
+   license.
+2. Run `bin/magento app:config:dump` again and commit the new `config.php`.
+3. If anyone else could read the file, replace the token and the license. The
+   old values stay in the Git history.
+
 ## Disabling
 
 Set `ironcart_scan/upload/enabled` to `No` in admin. The next

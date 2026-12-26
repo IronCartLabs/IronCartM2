@@ -334,10 +334,12 @@
             <argument name="logger" xsi:type="object">IronCartScanCronLogger</argument>
         </arguments>
     </type>
-    <!-- Keeps the connection key out of app/etc/config.php when settings are dumped (app:config:dump). -->
+    <!-- Keeps the module's secrets out of app/etc/config.php when settings are dumped (app:config:dump). -->
     <type name="Magento\Config\Model\Config\TypePool">
         <arguments>
             <argument name="sensitive" xsi:type="array">
+                <item name="ironcart_scan/upload/token" xsi:type="string">1</item>
+                <item name="ironcart_scan/license/blob" xsi:type="string">1</item>
                 <item name="ironcart_scan/recon/connection_key" xsi:type="string">1</item>
             </argument>
         </arguments>

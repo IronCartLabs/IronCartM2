@@ -70,9 +70,7 @@ inside "mkdir -p ${BACKUP}; cp -p app/etc/config.php app/etc/env.php ${BACKUP}/"
 
 echo "=== 1. dump with all three set"
 set_secrets database
-inside 'bin/magento app:config:dump'
-# TEMPORARY: what a plain-text CONFIG__ variable does.
-inside 'bin/magento cache:flush > /dev/null; CONFIG__DEFAULT__IRONCART_SCAN__UPLOAD__TOKEN=plain-token php -d variables_order=EGPCS app/code/IronCart/Scan/tests/sandbox/config-dump-probe.php /var/www/html | head -1 | cat -v | sed "s/^/CONFIG__ variable: /"' || true
+inside 'bin/magento app:config:dump | grep IRONCART_SCAN'
 expect no yes database
 
 echo "=== 2. upgrade with the values already in config.php"
@@ -95,7 +93,7 @@ forget_import
 inside 'bin/magento app:config:import -n'
 
 echo "=== 4. dump again"
-inside 'bin/magento app:config:dump'
+inside 'bin/magento app:config:dump | grep IRONCART_SCAN'
 expect no yes file
 
 echo "=== 5. another server gets the new config.php"
