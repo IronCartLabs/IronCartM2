@@ -17,7 +17,10 @@
  * files for 2.4.6-p15, 2.4.7-p10, 2.4.8-p5 and 2.4.9 change the lines used
  * below identically, and the later 2026 monthly patches do not touch them.
  * Only places where the old code can be recognised are used, so a vulnerable
- * verdict is never inferred from a marker's absence.
+ * verdict is never inferred from a marker's absence. A patched verdict needs
+ * the whole block that holds the change, unbroken, so a commented-out or
+ * altered line in it is not reported as patched (#302). A file with the old
+ * code and any trace of the new line is unknown.
  *
  * Adobe serves the 2.4.4-p18 and 2.4.5-p17 files only to licensed customers,
  * so the signature is unverified there. On those two versions old code gives
@@ -141,28 +144,68 @@ class Cve202648356PatchCheck implements CheckInterface
     /**
      * Signature files, relative to the Magento root, with the code that
      * identifies the state before (`vulnerable`) and after (`patched`) the
-     * patch. The first two are the patch's upload-related changes: more
-     * blocked file extensions, and `customer_address` no longer served as
-     * public media.
+     * patch, and the whole lines around the change (`block`), with an
+     * unchanged line on each side. The first two are the patch's
+     * upload-related changes: more blocked file extensions, and
+     * `customer_address` no longer served as public media.
      *
-     * @var array<string,array{vulnerable:string,patched:string}>
+     * @var array<string,array{vulnerable:string,patched:string,block:list<string>}>
      */
     private const SIGNATURES = [
         'vendor/magento/module-store/etc/config.xml' => [
             'vulnerable' => "<xhtml>xhtml</xhtml>\n                </protected_extensions>",
             'patched' => '<php8>php8</php8>',
+            'block' => [
+                '                    <xhtml>xhtml</xhtml>',
+                '                    <hta>hta</hta>',
+                '                    <mhtml>mhtml</mhtml>',
+                '                    <mht>mht</mht>',
+                '                    <htc>htc</htc>',
+                '                    <xht>xht</xht>',
+                '                    <shtm>shtm</shtm>',
+                '                    <php8>php8</php8>',
+                '                </protected_extensions>',
+            ],
         ],
         'vendor/magento/module-customer/etc/config.xml' => [
             'vulnerable' => '<customer_address_folder>customer_address</customer_address_folder>',
             'patched' => "        </customer>\n    </default>",
+            'block' => [
+                '            </online_customers>',
+                '        </customer>',
+                '    </default>',
+                '</config>',
+            ],
         ],
         'vendor/magento/module-quote/Model/GuestCart/GuestCartRepository.php' => [
             'vulnerable' => 'return $this->quoteRepository->get($quoteIdMask->getQuoteId());',
             'patched' => '$this->getGuestCart->checkIsGuestCart((int)$quote->getCustomerId(), $cartId);',
+            'block' => [
+                '        $quoteIdMask = $this->quoteIdMaskFactory->create()->load($cartId, \'masked_id\');',
+                '        $quote = $this->quoteRepository->get($quoteIdMask->getQuoteId());',
+                '        $this->getGuestCart->checkIsGuestCart((int)$quote->getCustomerId(), $cartId);',
+                '        return $quote;',
+                '    }',
+            ],
         ],
         'vendor/magento/module-catalog-inventory/Model/ResourceModel/Stock/Item.php' => [
             'vulnerable' => '} elseif ($object->getQtyCorrection() < 0) {',
             'patched' => '$safeQty = is_finite($rawQty) ? $rawQty : 0.0;',
+            'block' => [
+                '        if (!$object->isObjectNew() && $object->getQtyCorrection()) {',
+                '            $rawQty  = (float) $object->getQtyCorrection();',
+                '            $safeQty = is_finite($rawQty) ? $rawQty : 0.0;',
+                '',
+                '            if ($object->getQty() === null) {',
+                '                $data[\'qty\'] = null;',
+                '            } elseif ($safeQty < 0) {',
+                '                $data[\'qty\'] = new \Zend_Db_Expr($ifNullSql . \'-\' . abs($safeQty));',
+                '            } else {',
+                '                $data[\'qty\'] = new \Zend_Db_Expr($ifNullSql . \'+\' . $safeQty);',
+                '            }',
+                '        }',
+                '        return $data;',
+            ],
         ],
     ];
 
@@ -241,7 +284,7 @@ class Cve202648356PatchCheck implements CheckInterface
      * Classify one signature file.
      *
      * @param string $absolute
-     * @param array{vulnerable:string,patched:string} $markers
+     * @param array{vulnerable:string,patched:string,block:list<string>} $markers
      */
     private function classify(string $absolute, array $markers): string
     {
@@ -254,14 +297,17 @@ class Cve202648356PatchCheck implements CheckInterface
             return self::STATE_UNKNOWN;
         }
 
+        $source = str_replace("\r\n", "\n", $source);
         $vulnerable = str_contains($source, $markers['vulnerable']);
-        $patched = str_contains($source, $markers['patched']);
+        $patched = str_contains($source, "\n" . implode("\n", $markers['block']) . "\n");
 
         if ($patched && !$vulnerable) {
             return self::STATE_PATCHED;
         }
 
-        if ($vulnerable && !$patched) {
+        // Old code next to a trace of the fix is not enough for a critical: the
+        // old line may only be left in a comment.
+        if ($vulnerable && !str_contains($source, $markers['patched'])) {
             return self::STATE_VULNERABLE;
         }
 
