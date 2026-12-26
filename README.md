@@ -66,7 +66,7 @@ The check inventory, in stable ID order. Each ID links to its reference page on 
 | [IC-002] | high     | PatchLevel  | Composer advisories against `composer.lock` |
 | [IC-003] | critical | PatchLevel  | Adobe hotfix VULN-39341 for CVE-2026-75650 (APSB26-146, exploited in the wild) not applied, detected by file signature; info when the file layout is unrecognised |
 | [IC-004] | critical | PatchLevel  | Adobe July 2026 isolated patch for CVE-2026-48356 (APSB26-73, exploited in the wild) not applied, detected by file signature; info when the patch status cannot be determined, or when the patch is applied but the REST cart-item upload code change is not present |
-| [IC-005] | critical | PatchLevel  | Adobe August 2026 isolated patch for CVE-2026-71362 (APSB26-92, exploited in the wild) not applied, detected by file signature; info when the patch status cannot be determined |
+| [IC-005] | critical | PatchLevel  | Adobe August 2026 isolated patch for CVE-2026-71362 (APSB26-92, exploited in the wild) not applied, detected by file signature; info when the patch status cannot be determined. Adobe does not say which change in the patch fixes this CVE; the check reads the patch's only change to customer account code |
 | [IC-010] | high     | Admin       | Admin URL frontname is default `/admin` |
 | [IC-011] | medium   | Admin       | Stale active admin accounts (no login > 90d) |
 | [IC-012] | high     | Admin       | 2FA coverage across admin users |

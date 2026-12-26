@@ -116,6 +116,23 @@ class Cve202671362PatchCheckTest extends TestCase
         ];
     }
 
+    public function testUnpatchedFileWithCrlfLineEndingsIsCritical(): void
+    {
+        $this->sandbox->writeFile(self::TARGET, str_replace("\n", "\r\n", self::fixture('vulnerable')));
+
+        $findings = $this->runCheck('2.4.9');
+
+        self::assertCount(1, $findings);
+        self::assertSame(Severity::CRITICAL, $findings[0]['severity']);
+    }
+
+    public function testPatchedFileWithCrlfLineEndingsReturnsNoFindings(): void
+    {
+        $this->sandbox->writeFile(self::TARGET, str_replace("\n", "\r\n", self::fixture('patched')));
+
+        self::assertSame([], $this->runCheck('2.4.9'));
+    }
+
     /**
      * `patch` can apply the import block and reject the block with the fix.
      */
@@ -150,6 +167,9 @@ class Cve202671362PatchCheckTest extends TestCase
     {
         $patched = self::fixture('patched');
         $importsOnly = self::fixture('vulnerable', 'Edit-imports-only.php.txt');
+        $filter = '$data = array_intersect_key($data, $customerForm->getAllowedAttributes());';
+        $setId = '$customerDataObject->setId($customerId);';
+        $end = "        }\n\n        \$this->session";
 
         return [
             'imports patched, customised code' => [
@@ -158,7 +178,22 @@ class Cve202671362PatchCheckTest extends TestCase
             'neither marker' => ["<?php\n// customised file\n"],
             'empty file' => [''],
             'both markers' => [self::fixture('vulnerable') . $patched],
-            'attribute filter only' => [str_replace('$customerDataObject->setId($customerId);', '', $patched)],
+            'filter commented out' => [str_replace($filter, '//' . $filter, $patched)],
+            'setId commented out' => [str_replace($setId, '//' . $setId, $patched)],
+            'filter and setId commented out' => [
+                str_replace([$filter, $setId], ['//' . $filter, '//' . $setId], $patched),
+            ],
+            'filter undone on the next line' => [
+                str_replace($filter, $filter . "\n            \$data = \$unfiltered;", $patched),
+            ],
+            'whole block commented out' => [
+                str_replace(
+                    ['        if (!empty($data)) {', $end],
+                    ["        /*\n        if (!empty(\$data)) {", str_replace("}\n", "}\n        */\n", $end)],
+                    $patched
+                ),
+            ],
+            'attribute filter only' => [str_replace($setId, '', $patched)],
             'setId only' => [str_replace('array_intersect_key(', 'array_merge(', $patched)],
         ];
     }
@@ -180,6 +215,7 @@ class Cve202671362PatchCheckTest extends TestCase
         self::assertStringContainsString('ka-40380', $remediation);
         self::assertStringContainsString('July 2026', $remediation);
         self::assertStringContainsString('reload PHP-FPM on every node', $remediation);
+        self::assertStringContainsString('Adobe does not say which change', $remediation);
         self::assertStringContainsString('does NOT test the store', $remediation);
     }
 

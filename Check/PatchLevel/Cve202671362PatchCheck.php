@@ -39,11 +39,11 @@
  *   - no finding         — the file carries the patch
  *
  * A vulnerable verdict needs the old code to be recognised. It is never
- * inferred from a missing marker. All markers come from the block of the patch
- * that holds the fix, so a store where that block was rejected is not reported
- * as patched. The check does not test the store, does not look for signs of past
- * misuse, and cannot see a module that replaces the core class or old code
- * that PHP still runs from OPcache.
+ * inferred from a missing marker. A patched verdict needs the whole block that
+ * holds the fix, unbroken, so a rejected, commented-out or altered line in it
+ * is not reported as patched. The check does not test the store, does not look
+ * for signs of past misuse, and cannot see a module that replaces the core
+ * class or old code that PHP still runs from OPcache.
  *
  * Read-only. Makes no outbound network calls.
  *
@@ -93,13 +93,30 @@ class Cve202671362PatchCheck implements CheckInterface
         "        if (!empty(\$data)) {\n            \$this->dataObjectHelper->populateWithArray(";
 
     /**
-     * Code the patch adds. All of it must be present.
+     * Block that holds the fix, with the unchanged line on each side of it.
+     * It must be present as whole, consecutive lines.
      *
      * @var list<string>
      */
-    private const PATCHED_MARKERS = [
-        '$data = array_intersect_key($data, $customerForm->getAllowedAttributes());',
-        '$customerDataObject->setId($customerId);',
+    private const PATCHED_BLOCK = [
+        '        $customerDataObject = $this->customerRepository->getById($customerId);',
+        '        if (!empty($data)) {',
+        '            $customerForm = $this->formFactory->create(',
+        '                CustomerMetadataInterface::ENTITY_TYPE_CUSTOMER,',
+        '                EditPost::FORM_DATA_EXTRACTOR_CODE',
+        '            );',
+        '            $data = array_intersect_key($data, $customerForm->getAllowedAttributes());',
+        '',
+        '            $this->dataObjectHelper->populateWithArray(',
+        '                $customerDataObject,',
+        '                $data,',
+        '                \Magento\Customer\Api\Data\CustomerInterface::class',
+        '            );',
+        '',
+        '            $customerDataObject->setId($customerId);',
+        '        }',
+        '',
+        '        $this->session->setCustomerData($customerDataObject);',
     ];
 
     /**
@@ -120,9 +137,9 @@ class Cve202671362PatchCheck implements CheckInterface
         . 'builds the patch only for the latest -pN and requires the earlier monthly patches, starting with '
         . 'July 2026, to be applied first and in order. Confirm with Adobe\'s Commerce Version Tool '
         . '(vendor/bin/patch-status). Then reload PHP-FPM on every node, because OPcache can keep the old code '
-        . 'running after the file is patched. This check looks only for Adobe\'s change in the core file. It does '
-        . 'NOT test the store, see which code PHP is running or modules that replace the core class, or look for '
-        . 'signs of past misuse.';
+        . 'running after the file is patched. Adobe does not say which change in the patch fixes this CVE. This '
+        . 'check reads the patch\'s only change to customer account code. It does NOT test the store, see which '
+        . 'code PHP is running or modules that replace the core class, or look for signs of past misuse.';
 
     private const EXPLANATION_UNKNOWN_FILE =
         'The patch signature file was missing, unreadable, or did not match the known pre- or post-patch '
@@ -200,17 +217,15 @@ class Cve202671362PatchCheck implements CheckInterface
             return self::STATE_UNKNOWN;
         }
 
+        $source = str_replace("\r\n", "\n", $source);
         $vulnerable = str_contains($source, self::VULNERABLE_MARKER);
-        $found = 0;
-        foreach (self::PATCHED_MARKERS as $marker) {
-            $found += (int) str_contains($source, $marker);
-        }
+        $patched = str_contains($source, "\n" . implode("\n", self::PATCHED_BLOCK) . "\n");
 
-        if ($vulnerable && $found === 0) {
+        if ($vulnerable && !$patched) {
             return self::STATE_VULNERABLE;
         }
 
-        if (!$vulnerable && $found === count(self::PATCHED_MARKERS)) {
+        if ($patched && !$vulnerable) {
             return self::STATE_PATCHED;
         }
 
