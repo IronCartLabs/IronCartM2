@@ -155,6 +155,31 @@ class ComposerCveCheckTest extends TestCase
         );
     }
 
+    /**
+     * @dataProvider unusableFindings
+     */
+    public function testEmitsFallbackWhenFindingsIsNotAList(mixed $value): void
+    {
+        $lockPath = $this->writeLock([['name' => 'vendor/pkg', 'version' => '1.0.0']]);
+        $proxy = new FakeCveProxyClient([['findings' => $value]]);
+
+        $findings = $this->makeCheck($lockPath, $proxy, enabled: true)->run();
+
+        self::assertSame(['IC-061'], array_column($findings, 'id'));
+    }
+
+    /**
+     * @return array<string,array{mixed}>
+     */
+    public static function unusableFindings(): array
+    {
+        return [
+            'null' => [null],
+            'text' => ['none'],
+            'object' => [['0x' => ['package' => 'vendor/pkg', 'advisory_id' => 'GHSA-x']]],
+        ];
+    }
+
     public function testEmitsFallbackOnMissingFindingsArray(): void
     {
         $lockPath = $this->writeLock([
@@ -323,7 +348,7 @@ class ComposerCveCheckTest extends TestCase
         );
     }
 
-    public function testDropsMalformedFindingRows(): void
+    public function testMalformedFindingRowsAreReportedAsIncomplete(): void
     {
         $lockPath = $this->writeLock([
             ['name' => 'vendor/pkg', 'version' => '1.0.0'],
@@ -333,6 +358,8 @@ class ComposerCveCheckTest extends TestCase
                 'not-an-array',
                 ['package' => '', 'advisory_id' => 'GHSA-x'],  // empty package
                 ['package' => 'vendor/pkg', 'advisory_id' => ''], // empty advisory
+                ['package' => 'vendor/pkg', 'advisory_id' => "GHSA-x\e[31m"],
+                ['package' => 'vendor/not-asked', 'advisory_id' => 'GHSA-x'],
                 [
                     'package' => 'vendor/pkg',
                     'version' => '1.0.0',
@@ -347,8 +374,140 @@ class ComposerCveCheckTest extends TestCase
 
         $findings = $this->makeCheck($lockPath, $proxy, enabled: true)->run();
 
-        self::assertCount(1, $findings, 'Only the well-formed row should make it through.');
+        self::assertCount(2, $findings, 'The well-formed row, and one finding about the rest.');
         self::assertSame('GHSA-good', $findings[0]['evidence']['advisory_id']);
+        self::assertSame('IC-061', $findings[1]['id']);
+        self::assertSame('OSV cross-reference incomplete', $findings[1]['title']);
+        self::assertSame(5, $findings[1]['evidence']['unreadable_answers']);
+    }
+
+    /**
+     * The proxy answers 400 to a request with one package in two versions.
+     */
+    public function testAPackageIsNeverSentTwice(): void
+    {
+        $path = $this->writeLock([]);
+        file_put_contents($path, json_encode([
+            'packages' => [
+                ['name' => 'vendor/pkg', 'version' => '1.0.0'],
+                ['name' => 'vendor/case', 'version' => '1.0.0'],
+            ],
+            'packages-dev' => [
+                ['name' => 'vendor/pkg', 'version' => '2.0.0'],
+                ['name' => 'Vendor/Case', 'version' => '2.0.0'],
+            ],
+        ], JSON_THROW_ON_ERROR));
+        $proxy = new FakeCveProxyClient([['findings' => []]]);
+
+        $this->makeCheck($path, $proxy, enabled: true)->run();
+
+        $names = array_map('strtolower', array_column($proxy->calls[0]['payload']['packages'], 'name'));
+        self::assertSame(['vendor/pkg', 'vendor/case'], $names);
+    }
+
+    /**
+     * The proxy refuses a whole request over one such version.
+     */
+    public function testAVersionTheProxyRefusesIsLeftOutAndReported(): void
+    {
+        $lockPath = $this->writeLock([
+            ['name' => 'vendor/pkg', 'version' => '1.0.0'],
+            ['name' => 'vendor/branch', 'version' => 'dev-feature/checkout'],
+        ]);
+        $proxy = new FakeCveProxyClient([['findings' => []]]);
+
+        $findings = $this->makeCheck($lockPath, $proxy, enabled: true)->run();
+
+        self::assertSame([['name' => 'vendor/pkg', 'version' => '1.0.0']], $proxy->calls[0]['payload']['packages']);
+        self::assertCount(1, $findings);
+        self::assertSame(['vendor/branch'], $findings[0]['evidence']['packages']);
+    }
+
+    public function testNothingIsSentWhenNoVersionCanBeLookedUp(): void
+    {
+        $lockPath = $this->writeLock([['name' => 'vendor/branch', 'version' => 'dev-feature/checkout']]);
+        $proxy = new FakeCveProxyClient([]);
+
+        $findings = $this->makeCheck($lockPath, $proxy, enabled: true)->run();
+
+        self::assertSame([], $proxy->calls);
+        self::assertSame('IC-061', $findings[0]['id']);
+    }
+
+    public function testACompleteAnswerWithoutAdvisoriesGivesNoFinding(): void
+    {
+        $lockPath = $this->writeLock([['name' => 'vendor/pkg', 'version' => '1.0.0']]);
+        $proxy = new FakeCveProxyClient([['findings' => []]]);
+
+        self::assertSame([], $this->makeCheck($lockPath, $proxy, enabled: true)->run());
+    }
+
+    /**
+     * Advisory text is written by third parties and is printed, stored and
+     * uploaded.
+     */
+    public function testServerTextIsCheckedBeforeItReachesAFinding(): void
+    {
+        $lockPath = $this->writeLock([['name' => 'vendor/pkg', 'version' => '1.0.0']]);
+        $row = json_decode(<<<'JSON'
+            {
+                "package": "vendor/pkg",
+                "version": "\u001b[2J<fg=red>9.9.9</>",
+                "advisory_id": "CVE-2099-0001",
+                "severity": "<b>worst</b>",
+                "summary": "  one\u001b[31m\r\ntwo\u009b\u202ethree ",
+                "cvss_score": 1e999,
+                "remediation_url": "javascript:alert(1)"
+            }
+            JSON, true, 8, JSON_THROW_ON_ERROR);
+        $long = ['summary' => str_repeat('ä', 5000), 'remediation_url' => 'https://ironcart.dev.example/x'] + $row;
+        $proxy = new FakeCveProxyClient([['findings' => [$row, $long]]]);
+
+        $findings = $this->makeCheck($lockPath, $proxy, enabled: true)->run();
+
+        self::assertCount(2, $findings);
+        self::assertSame(
+            [
+                'id' => 'IC-060',
+                'title' => 'vendor/pkg — CVE-2099-0001',
+                'severity' => Severity::MEDIUM,
+                'evidence' => [
+                    'package' => 'vendor/pkg',
+                    'installed_version' => '1.0.0',
+                    'advisory_id' => 'CVE-2099-0001',
+                    'summary' => 'one [31m two three',
+                    'cvss_score' => null,
+                    'declared_severity' => null,
+                ],
+                'remediation_url' => 'https://ironcart.dev/docs/checks/IC-060#CVE-2099-0001',
+            ],
+            $findings[0]
+        );
+        self::assertSame(500, mb_strlen($findings[1]['evidence']['summary']));
+        self::assertSame($findings[0]['remediation_url'], $findings[1]['remediation_url']);
+        self::assertNotFalse(json_encode($findings), 'an infinite score must not break the JSON report');
+    }
+
+    /**
+     * The proxy sends no score when OSV has only a rating (IronCartWeb#1678).
+     */
+    public function testDeclaredSeverityIsUsedWithoutAScore(): void
+    {
+        $lockPath = $this->writeLock([['name' => 'magento/product-community-edition', 'version' => '2.4.9']]);
+        $proxy = new FakeCveProxyClient([['findings' => [[
+            'package' => 'magento/product-community-edition',
+            'version' => '2.4.9',
+            'advisory_id' => 'CVE-2099-0001',
+            'severity' => 'critical',
+            'summary' => 'x',
+            'cvss_score' => null,
+            'remediation_url' => 'https://ironcart.dev/docs/checks/IC-060#CVE-2099-0001',
+        ]]]]);
+
+        $findings = $this->makeCheck($lockPath, $proxy, enabled: true)->run();
+
+        self::assertCount(1, $findings);
+        self::assertSame(Severity::CRITICAL, $findings[0]['severity']);
     }
 
     public function testPayloadHasNoStoreIdentifiers(): void

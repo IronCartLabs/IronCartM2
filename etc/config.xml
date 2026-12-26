@@ -55,6 +55,14 @@
                 <schedule>0 3 * * *</schedule>
             </cron>
             <!--
+                Recon sender (#254). There is no default connection key, and
+                without one nothing is collected or sent.
+            -->
+            <recon>
+                <endpoint>https://ironcart.dev/api/magento-recon/events</endpoint>
+                <allowed_host>ironcart.dev</allowed_host>
+            </recon>
+            <!--
                 Issue #92 — Run-Scan-Now stuck-QUEUED operator notice.
                 `consumer_alert_threshold_seconds` is the age (in seconds)
                 an ironcart_scan_run row's started_at must exceed while

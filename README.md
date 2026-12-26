@@ -91,7 +91,7 @@ The check inventory, in stable ID order. Each ID links to its reference page on 
 | [IC-053] | high     | CodeSmell   | Shell execution from PHP (`shell_exec`, `exec`, backticks, ...) |
 | [IC-054] | critical | CodeSmell   | `preg_replace` with `/e` modifier, RCE vector |
 | [IC-060] | varies   | Cve         | Composer package CVE cross-reference via `ironcart.dev/api/cve` proxy (opt-in, default OFF; severity from advisory CVSS v3 score) |
-| [IC-061] | low      | Cve         | OSV cross-reference unavailable (IC-060 transport / parse failure fallback) |
+| [IC-061] | low      | Cve         | OSV cross-reference unavailable (the IC-060 lookup failed) or incomplete (some packages were not checked) |
 | [IC-070] | high     | FileIntegrity | Core file SHA-256 differs from the reference manifest. Cannot fire yet: no reference manifest ships with the module |
 | [IC-071] | low      | FileIntegrity | Core file integrity was not checked: no reference manifest for this Magento version and edition. Reported on every scan until manifests ship; a coverage gap, not a pass |
 | [IC-072] | high     | FileIntegrity | `composer.lock` package `dist.shasum` differs from the reference manifest. Cannot fire yet: no reference manifest ships with the module |
@@ -112,7 +112,7 @@ The check inventory, in stable ID order. Each ID links to its reference page on 
 | [IC-912] | high / medium | Hyva   | `hyva-themes/*` composer package installed below the bundled min-version floor (high when the floor is security-tagged, medium otherwise) |
 | [IC-913] | medium   | Hyva        | Hyvä theme template references Alpine.js from a public JS CDN (jsdelivr / unpkg / cdnjs / esm.sh / jspm / skypack) instead of a vendored asset |
 | [IC-921] | medium   | PwaStudio   | GraphQL introspection enabled (`graphql/validation/disable_introspection = 0`) while `MAGE_MODE=production` |
-| [IC-922] | medium   | PwaStudio   | GraphQL `maximum_query_depth` / `maximum_query_complexity` missing or above safe ceilings (depth > 20, complexity > 300) |
+| [IC-922] | medium   | PwaStudio   | GraphQL `queryDepth` / `queryComplexity` DI arguments raised above Magento's own defaults (depth > 20; complexity > 300 up to 2.4.7, > 1000 from 2.4.8), or depth limit disabled |
 | [IC-923] | high     | PwaStudio   | GraphQL `web/graphql/cors_allowed_origins` contains a wildcard (`*`, `null`, or `*.example.com`) |
 | IC-200 | high     | Integrity   | `app/etc/env.php` file mode is not `0640` or stricter |
 | IC-201 | high     | Integrity   | `app/etc/env.php` owner is `root` or a known webserver user |
@@ -134,9 +134,10 @@ Remediation links follow the pattern `https://ironcart.dev/docs/checks/<ID>`.
 Every check is **read-only by default**. The module's outbound surface is intentionally small and entirely opt-in:
 
 1. **IC-080..IC-085 CSP posture pack**: issues **one HEAD request to the merchant's own storefront base URL** per scan. Gated by `LoopbackHostGuard` (loopback `localhost` / `127.0.0.1` / `*.localhost` / `::1`, RFC1918 / RFC3927 / RFC4193 private addresses, or exactly the hostname Magento has configured as its base URL; anything else is rejected before any socket is opened). UA `IronCart-Scan/<module-version> (security-posture-check)`, 5s timeout, zero redirects. No outbound calls leave the merchant's infrastructure.
-2. **IC-060 CVE cross-reference**: **opt-in, default OFF.** When the operator enables `ironcart_scan/cve/enabled` in Stores > Configuration > Ironcart > Scan, the check POSTs the installed Composer package list (name + version only; no PII, no domain, no admin username, no IP) to `https://ironcart.dev/api/cve` for OSV.dev cross-referencing. The hardened cURL client asserts the URL host equals `ironcart.dev` *before* opening a socket; it follows zero redirects, constrains protocols to HTTP / HTTPS, sends no cookies, applies a 10s connect / 30s total timeout, and sends UA `IronCart-Scan/<module-version> (cve-cross-reference)`. Transport failure emits one `IC-061` LOW finding and continues the scan. Payloads with > 500 packages are batched into 200-package chunks.
+2. **IC-060 CVE cross-reference**: **opt-in, default OFF.** When the operator enables `ironcart_scan/cve/enabled` in Stores > Configuration > Ironcart > Scan, the check POSTs the installed Composer package list (name + version only; no PII, no domain, no admin username, no IP) to `https://ironcart.dev/api/cve` for OSV.dev cross-referencing. The hardened cURL client asserts the URL host equals `ironcart.dev` *before* opening a socket; it follows zero redirects, constrains protocols to HTTP / HTTPS, sends no cookies, applies a 10s connect / 30s total timeout, and sends UA `IronCart-Scan/<module-version> (cve-cross-reference)`. Transport failure, an error status or an unreadable answer emits one `IC-061` LOW finding and continues the scan. Payloads with > 500 packages are batched into 200-package chunks. A package installed from a branch whose name the endpoint does not accept, such as `dev-feature/x`, is not sent to it and is named in an `IC-061` finding in the local report. Releases v1.3.0 to v1.6.3 discarded every answer, so with the lookup on they always reported `IC-061` and never an advisory ([#273](https://github.com/IronCartLabs/IronCartM2/issues/273)).
 3. **`bin/magento ironcart:scan --upload`** (optional): one HTTPS POST to `https://ironcart.dev/api/scan/ingest` after a scan, gated by `ironcart_scan/upload/enabled` (default `0`). Host-pinned to `ironcart.dev`, full TLS verification, `FOLLOWLOCATION=0`, HTTPS-only protocol set. Payload contains findings with their evidence, the composer package list, Magento version + edition, the module version, the store base URL and, if one is configured, the Pro license blob; **never** the admin email, admin usernames or anything derived from them, or any customer / order PII. See [docs/UPLOAD.md](docs/UPLOAD.md).
 4. **Continuous monitoring cron** (optional): Magento cron job `ironcart_scan_upload_cron` runs `bin/magento ironcart:scan --upload` on the operator-configured schedule (default daily at 03:00 store time). Gated by `ironcart_scan/cron/enabled` (default `0`) AND requires the `--upload` flow above to be enabled. **Outbound only**: the merchant store never accepts inbound connections from ironcart.dev. The merchant controls when scans run by editing the schedule in admin. See [Continuous monitoring](#continuous-monitoring-optional) below.
+5. **Recon sender** (optional): with a Recon connection key configured, two signed HTTPS POSTs to `https://ironcart.dev/api/magento-recon/events`, once a day from cron or on demand with `bin/magento ironcart:recon:push`. There is no key by default, and without one nothing is collected or sent. Sends the Composer package list (names and versions), Magento version + edition, the module version and the https base URLs of the store's websites; no admin, customer or order data. `--dry-run` prints the exact payload. Connection keys are not available on ironcart.dev yet. See [docs/RECON.md](docs/RECON.md).
 
 ## Upload to ironcart.dev (optional)
 
@@ -154,7 +155,7 @@ Then:
 bin/magento ironcart:scan --upload --format=json
 ```
 
-The command prints `Scan uploaded: <view_url>` after a successful upload.
+The command prints `Scan uploaded: <view_url>` after a successful upload. Releases v1.3.0 to v1.6.3 print `Scan uploaded (server returned no view_url).` instead; the server did accept the upload ([#273](https://github.com/IronCartLabs/IronCartM2/issues/273)).
 
 **What gets sent:** every finding (check ID, severity, title, remediation URL and the finding's evidence), the composer package list (names and versions), Magento version + edition, the module version, the store base URL and, if one is configured and valid, your Pro license blob. Evidence is what the check recorded, so it can include file paths, config values and admin user IDs (IC-012). The admin audit (IC-014) is sent as counts and flags only.<br/>
 **What is NEVER sent:** admin usernames or any value derived from them (hashes included), admin login IP addresses or prefixes, your Magento admin email, customer / order PII, secrets from `app/etc/env.php`, or any session cookies. `--include-usernames` only adds usernames to the local report; the upload always leaves them out, and there is no option that sends them.
@@ -234,7 +235,7 @@ User=www-data
 WorkingDirectory=/var/www/magento
 ```
 
-The legacy `cron_consumers_runner` edit in `app/etc/env.php` is no longer necessary for this module. On installs where the `consumers_runner` cron group IS active (Magento's default), the consumer's per-message handler takes the same `ironcart_scan_consumer_drain` named lock so the module's drain cron and core's consumer-runner can coexist without double-processing a queued scan — only one process executes `checkRegistry->runAll()` at a time across all drivers. See [IronCartM2#155](https://github.com/IronCartLabs/IronCartM2/issues/155) for the race-close details.
+The legacy `cron_consumers_runner` edit in `app/etc/env.php` is no longer necessary for this module. On installs where the `consumers_runner` cron group IS active (Magento's default), the consumer's per-message handler takes the `ironcart_scan_consumer_drain` named lock so the module's drain cron and core's consumer-runner can coexist without double-processing a queued scan — only one process executes `checkRegistry->runAll()` at a time across all drivers. If two scans overlap, the second waits for the first; after a minute of waiting it goes back on the queue and is picked up again. See [IronCartM2#155](https://github.com/IronCartLabs/IronCartM2/issues/155) for the race-close details.
 
 ### Detection: the stuck-QUEUED admin notice
 
@@ -297,6 +298,7 @@ This module is read-only. Its outbound network surface is documented in [Network
 - The IC-060 CVE cross-reference POST is gated by an `ironcart.dev` host allowlist (default OFF).
 - The `--upload` flag for hosted reporting at ironcart.dev is off by default (see [docs/UPLOAD.md](docs/UPLOAD.md)).
 - The Magento cron job that drives the `--upload` flow on the operator's schedule is off by default (see [Continuous monitoring](#continuous-monitoring-optional)). Outbound only: the merchant store accepts no inbound connections from ironcart.dev.
+- The Recon sender does nothing until a connection key is configured (see [docs/RECON.md](docs/RECON.md)).
 
 See [SECURITY.md](SECURITY.md) for the vulnerability disclosure policy.
 

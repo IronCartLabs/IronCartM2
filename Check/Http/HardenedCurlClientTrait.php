@@ -29,6 +29,11 @@
  *   - `CURLOPT_COOKIE         => ''`     — strip any ambient session cookies
  *   - `CURLOPT_RETURNTRANSFER => true`   — never echo body to stdout
  *
+ * RETURNTRANSFER and `CURLOPT_WRITEFUNCTION` replace each other in
+ * ext-curl: the one set last decides where the body goes. A caller's
+ * WRITEFUNCTION is therefore set once more after the guards. Without that
+ * the callback never runs and the client sees an empty body (#273).
+ *
  * The caller MUST supply, via `$overrides`, the four options that vary
  * legitimately between clients (validated by `assertRequiredOverrides`):
  *
@@ -110,6 +115,10 @@ trait HardenedCurlClientTrait
             // client either buffers via WRITEFUNCTION or discards.
             CURLOPT_RETURNTRANSFER => true,
         ]);
+
+        if (isset($overrides[CURLOPT_WRITEFUNCTION])) {
+            curl_setopt($ch, CURLOPT_WRITEFUNCTION, $overrides[CURLOPT_WRITEFUNCTION]);
+        }
     }
 
     /**

@@ -12,17 +12,24 @@
  *
  * Where the limits live. They are not config paths: there is no
  * `graphql/validation/maximum_query_depth` or `..._complexity` in Magento
- * 2.4.4 through 2.4.7. They are constructor arguments of
+ * 2.4.4 through 2.4.9. They are constructor arguments of
  * `Magento\Framework\GraphQl\Query\QueryComplexityLimiter`, set in
  * `Magento_GraphQl`'s `etc/di.xml`:
  *
  *     <argument name="queryDepth" xsi:type="number">20</argument>
  *     <argument name="queryComplexity" xsi:type="number">300</argument>
  *
- * A stock install therefore always enforces 20 / 300. The only way to
- * change them is a `di.xml` in another module, and that is what this check
- * looks for: it asks the object manager configuration for the merged
- * arguments of that type and compares them with the shipped values.
+ * That is 2.4.4 through 2.4.7. From 2.4.8 the shipped complexity is 1000;
+ * the depth is still 20. A stock install therefore always enforces the
+ * values of its version. The only way to change them is a `di.xml` in
+ * another module, and that is what this check looks for: it asks the object
+ * manager configuration for the merged arguments of that type and compares
+ * them with the values shipped in the running Magento version.
+ *
+ * When the version is unknown (Magento returns `UNKNOWN`, or a Git install
+ * has a branch name), the higher complexity default applies. A limit from
+ * 301 to 1000 then goes unreported, which is better than flagging a stock
+ * 2.4.8 store.
  *
  * Zero is not the same for both. A depth of `0` switches the depth rule off
  * (`QuerySecurityRule::DISABLED` in webonyx/graphql-php), so it is reported
@@ -52,6 +59,7 @@ namespace IronCart\Scan\Check\PwaStudio;
 use IronCart\Scan\Check\CheckInterface;
 use IronCart\Scan\Check\Finding;
 use IronCart\Scan\Report\Severity;
+use Magento\Framework\App\ProductMetadataInterface;
 use Magento\Framework\ObjectManager\ConfigInterface;
 use Throwable;
 
@@ -75,15 +83,23 @@ class GraphQlQueryComplexityCheck implements CheckInterface
 
     /**
      * Safe ceilings — anything above these we flag. They are the values
-     * `Magento_GraphQl` ships in 2.4.4 through 2.4.7; tightening them
-     * further is a merchant decision, not the scanner's call.
+     * `Magento_GraphQl` ships; tightening them further is a merchant
+     * decision, not the scanner's call.
      */
     public const SAFE_DEPTH_CEILING = 20;
-    public const SAFE_COMPLEXITY_CEILING = 300;
+    public const SAFE_COMPLEXITY_CEILING = 1000;
+    public const SAFE_COMPLEXITY_CEILING_BEFORE_2_4_8 = 300;
+
+    /**
+     * First version that ships a complexity of 1000 (2.4.8-beta1 still has
+     * 300).
+     */
+    private const COMPLEXITY_RAISED_IN = '2.4.8-beta2';
 
     public function __construct(
         private readonly PwaStudioDetector $detector,
-        private readonly ConfigInterface $diConfig
+        private readonly ConfigInterface $diConfig,
+        private readonly ProductMetadataInterface $productMetadata
     ) {
     }
 
@@ -127,13 +143,9 @@ class GraphQlQueryComplexityCheck implements CheckInterface
         } elseif ($depth > self::SAFE_DEPTH_CEILING) {
             $gaps[] = $this->gap(self::ARGUMENT_DEPTH, $depth, self::SAFE_DEPTH_CEILING, 'above_ceiling');
         }
-        if ($complexity > self::SAFE_COMPLEXITY_CEILING) {
-            $gaps[] = $this->gap(
-                self::ARGUMENT_COMPLEXITY,
-                $complexity,
-                self::SAFE_COMPLEXITY_CEILING,
-                'above_ceiling'
-            );
+        $complexityCeiling = $this->complexityCeiling();
+        if ($complexity > $complexityCeiling) {
+            $gaps[] = $this->gap(self::ARGUMENT_COMPLEXITY, $complexity, $complexityCeiling, 'above_ceiling');
         }
 
         if ($gaps === []) {
@@ -152,6 +164,20 @@ class GraphQlQueryComplexityCheck implements CheckInterface
                 remediationUrl: self::REMEDIATION_URL
             ),
         ];
+    }
+
+    /**
+     * Complexity limit shipped in the running Magento version. Anything that
+     * is not a 2.x.y version number counts as unknown and gets the higher
+     * default.
+     */
+    private function complexityCeiling(): int
+    {
+        $version = (string) $this->productMetadata->getVersion();
+        $isOlder = preg_match('/^2\.\d+\.\d/', $version) === 1
+            && version_compare($version, self::COMPLEXITY_RAISED_IN, '<');
+
+        return $isOlder ? self::SAFE_COMPLEXITY_CEILING_BEFORE_2_4_8 : self::SAFE_COMPLEXITY_CEILING;
     }
 
     /**
