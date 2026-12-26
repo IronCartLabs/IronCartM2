@@ -34,6 +34,10 @@ On success, stdout includes the line:
 Scan uploaded: https://ironcart.dev/scan/<id>
 ```
 
+Releases v1.3.0 to v1.6.3 print `Scan uploaded (server returned no
+view_url).` instead. The server did accept the upload; the module lost the
+link ([#273](https://github.com/IronCartLabs/IronCartM2/issues/273)).
+
 ## What gets sent
 
 The payload conforms to schema version `1` of the IronCartWeb ingest contract:
@@ -88,7 +92,10 @@ Notes on the shape:
 - `evidence` is whatever the check recorded, minus admin usernames
   and anything derived from them (next section). It can include file
   paths, config values and admin user IDs (IC-012). For the admin audit
-  (IC-014) only counts and flags are sent.
+  (IC-014) only counts and flags are sent. For IC-061, the names of
+  packages the CVE lookup could not check stay in the local report and
+  only their number is sent. The complete package list, those names
+  included, is still sent as `store.composer_packages`.
 
 The request also carries your upload token in the `Authorization`
 header.

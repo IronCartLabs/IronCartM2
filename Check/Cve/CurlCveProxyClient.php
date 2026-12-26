@@ -147,6 +147,13 @@ class CurlCveProxyClient implements CveProxyClient
 
         try {
             $decoded = json_decode($bodyBuf, true, 32, JSON_THROW_ON_ERROR);
+            // As a PHP array, an empty JSON object looks like an empty list,
+            // which would read as "no advisories". Only a list is an answer.
+            if (is_array($decoded) && ($decoded['findings'] ?? null) === []
+                && !is_array(json_decode($bodyBuf, false, 32, JSON_THROW_ON_ERROR)->findings)
+            ) {
+                return null;
+            }
         } catch (JsonException) {
             return null;
         }
