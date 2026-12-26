@@ -702,6 +702,17 @@ jobs:
                   print('file-integrity finding:', json.dumps(f, sort_keys=True))
           PY
 
+      - name: "Assert the cURL clients read the response (#273)"
+        # Real transfers from the shipped clients to a local HTTPS stub
+        # that stands in for ironcart.dev inside the container. Nothing
+        # is sent to the real host.
+        working-directory: module
+        timeout-minutes: 10
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+          MAGENTO_SRC_HOST: ${{ github.workspace }}/.magento
+        run: bash tests/sandbox/curl-response-integration.sh
+
       - name: "Assert the queue drain returns and loses no scan (#249)"
         # Runs the every-minute drain job against an empty queue, a lost
         # message, queued scans, the file lock provider and Magento's own
@@ -1706,6 +1717,17 @@ jobs:
           assert ic072 == [], f'unexpected IC-072 findings on clean install: {ic072}'
           print('scan.json OK:', json.dumps(data['summary']))
           PY
+
+      - name: "Assert the cURL clients read the response (#273)"
+        # Real transfers from the shipped clients to a local HTTPS stub
+        # that stands in for ironcart.dev inside the container. Nothing
+        # is sent to the real host.
+        working-directory: module
+        timeout-minutes: 10
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+          MAGENTO_SRC_HOST: ${{ github.workspace }}/.magento
+        run: bash tests/sandbox/curl-response-integration.sh
 
       - name: "Assert the queue drain returns and loses no scan (#249)"
         # Runs the every-minute drain job against an empty queue, a lost
