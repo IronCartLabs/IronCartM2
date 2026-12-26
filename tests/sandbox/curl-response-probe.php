@@ -53,6 +53,7 @@ foreach ([
     '400' => null,
     '429' => null,
     '500' => null,
+    '503' => null,
 ] as $case => $advisory) {
     [$result, $requests, $echoed] = $call((string) $case, $cve);
     $check("CurlCveProxyClient, {$case}", [$advisory, 1, 0], [

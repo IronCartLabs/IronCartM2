@@ -34,6 +34,10 @@ On success, stdout includes the line:
 Scan uploaded: https://ironcart.dev/scan/<id>
 ```
 
+Releases v1.3.0 to v1.6.3 print `Scan uploaded (server returned no
+view_url).` instead. The server did accept the upload; the module lost the
+link ([#273](https://github.com/IronCartLabs/IronCartM2/issues/273)).
+
 ## What gets sent
 
 The payload conforms to schema version `1` of the IronCartWeb ingest contract:

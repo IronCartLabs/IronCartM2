@@ -16,7 +16,9 @@
 # (curl-response-stub-server.php) and then runs:
 #   1. bin/magento ironcart:scan --upload with the CVE lookup on, and checks
 #      the finding and the report link.
-#   2. The three clients directly (curl-response-probe.php), with error
+#   2. The same scan, without the upload, when the CVE endpoint answers 503
+#      because it could not look up every package.
+#   3. The three clients directly (curl-response-probe.php), with error
 #      statuses, malformed, oversized and hostile answers.
 #
 # Nothing reaches the real ironcart.dev: the only CA these runs trust is the
@@ -96,7 +98,19 @@ assert findings[0]['severity'] == 'critical', findings[0]['severity']
 assert findings[0]['evidence']['advisory_id'] == 'CVE-2099-0001'
 PY
 
-echo "=== 2. the clients"
+echo "=== 2. the CVE endpoint could not look up every package"
+inside "echo 503 > ${DIR}/case
+    php -d curl.cainfo=${DIR}/cert.pem bin/magento ironcart:scan --format=json --output=${DIR}/scan.json"
+inside "cat ${DIR}/scan.json" > "${WORK}/scan.json"
+python3 - "${WORK}/scan.json" <<'PY' || fail "a 503 must end in IC-061"
+import json, sys
+
+ids = [f['id'] for f in json.load(open(sys.argv[1]))['findings'] if f['id'] in ('IC-060', 'IC-061')]
+print('CVE findings after a 503:', ids)
+assert ids == ['IC-061']
+PY
+
+echo "=== 3. the clients"
 inside "php -d curl.cainfo=${DIR}/cert.pem ${DIR}/probe.php ${DIR}" || fail "a client returned something else"
 
 if [ "${failures}" -gt 0 ]; then

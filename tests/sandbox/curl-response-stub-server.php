@@ -94,6 +94,9 @@ while (true) {
         $reply = json_encode(['view_url' => 'http://ironcart.dev/x', 'upgrade_url' => 'http://ironcart.dev/x']);
     } elseif ($kind === 'escape-url') {
         $reply = json_encode(['view_url' => "https://ironcart.dev/\u{1b}[31m", 'upgrade_url' => "https://ironcart.dev/\n"]);
+    } elseif ($status === '503') {
+        $reply = json_encode(['error' => 'Not every package could be looked up',
+            'not_looked_up' => [['name' => 'magento/product-community-edition', 'version' => '2.4.7']]]);
     } elseif ((int) $status >= 300) {
         $reply = json_encode(['error' => 'STUB-RESPONSE-BODY', 'upgrade_url' => 'https://ironcart.dev/pricing?from=stub']);
     } elseif ($path === '/api/cve') {

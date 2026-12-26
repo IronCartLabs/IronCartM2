@@ -17,7 +17,8 @@
  *     ironcart.dev is public; we do not relax verification.
  *   - Response body bounded by `MAX_RESPONSE_BYTES` via `WRITEFUNCTION`.
  *     A runaway response can never blow out the scanner process.
- *   - Response body is parsed for `view_url` ONLY. Other server-side fields
+ *   - Response body is parsed for `view_url` (2xx) or `upgrade_url` (402)
+ *     ONLY, and only an https:// URL is accepted. Other server-side fields
  *     are deliberately discarded — the client never echoes a server message
  *     verbatim, so we can't accidentally render a stack trace from a misconfigured
  *     IronCartWeb instance into the operator's terminal.
@@ -179,7 +180,14 @@ class CurlUploadClient implements UploadClient
         // thrown exception, aborting the scan (caught by the 2.4.9 ×
         // PHP 8.5 CI cell, #196).
 
-        if ($ok === false || $errno !== 0) {
+        // The server has answered when the body hits the cap. Drop the body
+        // and go by the status, so an accepted upload is not sent again.
+        $tooLarge = $bytesRead > self::MAX_RESPONSE_BYTES;
+        if ($tooLarge) {
+            $bodyBuf = '';
+        }
+
+        if (!$tooLarge && ($ok === false || $errno !== 0)) {
             $category = ($errno === CURLE_OPERATION_TIMEDOUT)
                 ? UploadClientResult::CATEGORY_TIMEOUT
                 : UploadClientResult::CATEGORY_TRANSPORT;
@@ -187,7 +195,7 @@ class CurlUploadClient implements UploadClient
         }
 
         if ($httpCode >= 200 && $httpCode < 300) {
-            $viewUrl = $this->extractViewUrl($bodyBuf);
+            $viewUrl = $this->extractUrl($bodyBuf, 'view_url');
             return new UploadClientResult($httpCode, $viewUrl, UploadClientResult::CATEGORY_OK);
         }
 
@@ -200,7 +208,7 @@ class CurlUploadClient implements UploadClient
         // discard the body to avoid leaking a stack trace from a misconfigured
         // ingest instance.
         $upgradeUrl = $category === UploadClientResult::CATEGORY_QUOTA_EXCEEDED
-            ? $this->extractUpgradeUrl($bodyBuf)
+            ? $this->extractUrl($bodyBuf, 'upgrade_url')
             : null;
 
         return new UploadClientResult($httpCode, null, $category, $upgradeUrl);
@@ -240,56 +248,25 @@ class CurlUploadClient implements UploadClient
     }
 
     /**
-     * Pull only the `view_url` key out of a 2xx response body. Returning
-     * anything else (e.g. server-side warnings, debug fields) would risk
-     * accidentally surfacing internal IronCartWeb state to the operator's
-     * terminal — `view_url` is the one field we render verbatim.
-     */
-    private function extractViewUrl(string $body): ?string
-    {
-        try {
-            $decoded = json_decode($body, true, 8, JSON_THROW_ON_ERROR);
-        } catch (JsonException) {
-            return null;
-        }
-        if (!is_array($decoded)) {
-            return null;
-        }
-        $viewUrl = $decoded['view_url'] ?? null;
-        return is_string($viewUrl) && $viewUrl !== '' ? $viewUrl : null;
-    }
-
-    /**
-     * Pull only the `upgrade_url` key out of a 402 response body. Mirrors
-     * the {@see extractViewUrl()} discipline: one specific field, validated
-     * to be a non-empty `https://` URL, never echoed if any of that fails.
+     * Pull one URL out of a response body: `view_url` on a 2xx,
+     * `upgrade_url` on a 402. Nothing else in the body is ever shown, so a
+     * stack trace from a misconfigured server cannot reach the terminal.
      *
-     * The server contract is `{ "error": "quota_exceeded", "upgrade_url":
-     * "https://ironcart.dev/pricing?..." }`. We require https:// rather
-     * than a plain non-empty string so a misconfigured server response
-     * cannot trick the cron log into rendering a `javascript:` or `data:`
-     * URL that some downstream alerting tool might autolink.
+     * The value goes to a terminal and a log file. Only an https:// URL made
+     * of URL characters passes, which keeps out `javascript:` links, escape
+     * sequences, line breaks and Symfony Console tags.
      */
-    private function extractUpgradeUrl(string $body): ?string
+    private function extractUrl(string $body, string $key): ?string
     {
         try {
             $decoded = json_decode($body, true, 8, JSON_THROW_ON_ERROR);
         } catch (JsonException) {
             return null;
         }
-        if (!is_array($decoded)) {
-            return null;
-        }
-        $upgradeUrl = $decoded['upgrade_url'] ?? null;
-        if (!is_string($upgradeUrl) || $upgradeUrl === '') {
-            return null;
-        }
-        // Only surface https:// URLs so a misconfigured server response
-        // cannot inject a javascript: / data: URL into the operator's
-        // terminal.
-        if (stripos($upgradeUrl, 'https://') !== 0) {
-            return null;
-        }
-        return $upgradeUrl;
+        $url = is_array($decoded) ? ($decoded[$key] ?? null) : null;
+
+        return is_string($url) && preg_match('~^https://[\w.\-\~:/?#\[\]@!$&\'()*+,;=%]{1,2000}$~iD', $url) === 1
+            ? $url
+            : null;
     }
 }

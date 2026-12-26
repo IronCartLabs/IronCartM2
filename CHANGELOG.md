@@ -16,6 +16,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **The CVE lookup and the upload read the server's answer again** ([#273](https://github.com/IronCartLabs/IronCartM2/issues/273)). Affected: v1.3.0 to v1.6.3. The shared cURL settings switched off the function that collects the response body, so the module always saw an empty answer.
+  - **CVE lookup** (`ironcart_scan/cve/enabled`, off by default): every scan reported `IC-061` "OSV cross-reference unavailable" and never an `IC-060` advisory, although the request was sent and answered. **Expect `IC-060` findings after this update** if the lookup is on.
+  - **Upload:** the upload worked, but the command printed `Scan uploaded (server returned no view_url).` and the cron log had no `view_url`. When the free limit was reached, the message showed the general pricing page instead of the link from the server.
+
+  Because this code did not run in those releases, the answer is now checked more strictly:
+  - Package name and version come from your `composer.lock`, not from the answer. Advisory IDs, scores and links that do not have the expected form are not used, and advisory text is cut to one line of 500 characters without control characters.
+  - Advisories the module cannot read, and packages installed from a branch name the endpoint does not accept (such as `dev-feature/x`), add an `IC-061` finding "OSV cross-reference incomplete". One such branch name used to make the endpoint refuse the whole request.
+  - `view_url` must be an `https://` URL, as `upgrade_url` already had to be. An upload the server accepted is not sent again when its answer is too large.
 - **IC-001 patch catalogue refreshed for the 2.4.4, 2.4.5 and 2.4.6 lines** ([#220](https://github.com/IronCartLabs/IronCartM2/issues/220)). The catalogue stopped at `2.4.4-p12`, `2.4.5-p11` and `2.4.6-p10`, so a store on any of those read as current (INFO) although each line has had five or six security releases since. `MagentoPatchCatalog::RELEASES` adds `2.4.4-p13` – `2.4.4-p18`, `2.4.5-p12` – `2.4.5-p17` and `2.4.6-p11` – `2.4.6-p15`, with dates from Adobe's [Released versions](https://experienceleague.adobe.com/en/docs/commerce-operations/release/versions) page. It also corrects 30 existing dates on these lines (`2.4.4-p3` onward, `2.4.5-p2` onward, `2.4.6-p1` onward). Each was earlier than Adobe's date, usually by one release cycle. For example, `2.4.6-p10` was listed as 2025-02-11 but shipped 2025-04-08. Effects:
   - `2.4.6-p10` now grades CRITICAL, 399 days behind `2.4.6-p15`;
   - the latest release on each line (`2.4.4-p18`, `2.4.5-p17`, `2.4.6-p15`) grades INFO;
