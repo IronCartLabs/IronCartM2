@@ -15,7 +15,10 @@ notes below first.
 
 ### Before you upgrade
 
-- **Continuous Monitoring starts working.** No earlier release ever ran the scheduled scan, although the setting could be switched on. If **Continuous Monitoring** and **Scan Upload** are both on and an upload token is set, the store starts uploading its scan to ironcart.dev on the configured schedule (default 03:00 daily) after this upgrade. If you do not want that, set **Stores > Configuration > Ironcart > Scan > Continuous Monitoring** to **No** before you upgrade. With Continuous Monitoring on and Scan Upload off, the scan runs, nothing is sent, and a warning is logged.
+- **Continuous Monitoring starts working.** No earlier release ever ran the scheduled scan, although the setting could be switched on. If **Enable scheduled scan + upload** (in the **Continuous Monitoring** group) and **Scan Upload** are both on and an upload token is set, the store starts uploading its scan to ironcart.dev on the configured schedule (default 03:00 daily) after this upgrade. If you do not want that, set **Stores > Configuration > Ironcart > Scan > Continuous Monitoring > Enable scheduled scan + upload** to **No** before you upgrade. With that setting on:
+  - If Scan Upload is off, the scan runs, nothing is sent, and a warning is logged.
+  - If an upload is refused or fails, for example because the token has expired or an upload limit is reached, the job ends with status `error` in `cron_schedule`. This repeats on every run until the cause is fixed. The reason is in `var/log/ironcart_scan.log`.
+  - If your own crontab already runs `ironcart:scan --upload`, the store uploads twice. Keep only one of the two.
 - **New findings to expect:**
   - `IC-004` CRITICAL if Adobe's July 2026 patch for CVE-2026-48356 is missing. Patched stores on 2.4.8 and earlier get an INFO finding instead of silence. The entry below explains why.
   - `IC-005` CRITICAL if Adobe's August 2026 patch for CVE-2026-71362 is missing.
@@ -24,9 +27,16 @@ notes below first.
   - `IC-024` MEDIUM if the Magento profiler was left on in production mode.
   - `IC-051`, `IC-053` and `IC-054` for calls written with a leading backslash, such as `\shell_exec()`.
   - `IC-910` MEDIUM on Hyvä stores that serve Tailwind source files from `pub/static`.
-  - INFO findings that say "not checked" where a check used to stay silent or guess: `IC-010`, `IC-012`, `IC-013`, `IC-922`, `IC-923`, and `IC-090` to `IC-093`.
+  - INFO findings that say "not checked" where a check used to stay silent or guess: `IC-010`, `IC-012`, `IC-013`, `IC-021` (when the base URL is not an absolute URL, such as `{{base_url}}`), `IC-922`, `IC-923`, and `IC-090` to `IC-093`.
 - **Findings that should clear, because they were wrong:** `IC-010` on stores with a custom admin path in `env.php`, `IC-012` for admins who have 2FA set up, `IC-013` for admins who changed their password in the last 180 days, `IC-021` on stores that use HTTPS everywhere, `IC-921` on stores that switched introspection off in `env.php`, and `IC-922` on stores that keep Magento's limits.
-- **If you process the JSON report:** `schema_version` is still `v0`, but titles or evidence fields changed for `IC-010`, `IC-071`, `IC-073` and `IC-922`, and `IC-061` has a second title, "OSV cross-reference incomplete". Uploaded reports no longer contain usernames, username hashes or login IP prefixes.
+- **If you process the JSON report:** `schema_version` is still `v0`, but some findings changed:
+  - `IC-021`: the evidence field `web/cookie/cookie_secure` is gone. `session_cookie_secure`, `base_urls_match` and `unsecure_base_url_scheme` are new.
+  - `IC-024`: the evidence field `dev/debug/profiler` is replaced by `var/profiler.flag` and `MAGE_PROFILER`.
+  - `IC-921`: `config_path` is now `graphql/disable_introspection`, and `config_source` is new.
+  - `IC-010`, `IC-071`, `IC-073` and `IC-922`: titles or evidence fields changed.
+  - `IC-061`: there is a second title, "OSV cross-reference incomplete".
+
+  Uploaded reports no longer contain usernames, username hashes or login IP prefixes.
 - **The live CVE lookup and the upload report link did not work in v1.3.0 to v1.6.3.** With the lookup on (it is off by default), the package list was sent but the answer was never read, so advisories were missing from the report. After the upgrade a store on an old Magento release can see well over a hundred new `IC-060` findings. A stock 2.4.8 or 2.4.9 store also gets one INFO `IC-061` finding on every scan, because Magento itself includes two packages that cannot be looked up. An upload with more than 500 findings in total is refused, with a message.
 - **Using both command-line and scheduled uploads can give two store entries.** ironcart.dev identifies a store by its base URL. A command-line upload with `MAGE_RUN_CODE` set to another store sends that store's URL, while a scheduled upload sends the default store view's URL. To keep one entry, run the command-line upload without `MAGE_RUN_CODE`.
 - **The new Recon connection cannot be used yet.** This release contains the sender, but connection keys cannot be created on ironcart.dev yet. Until a key is entered, the sender collects and sends nothing.
