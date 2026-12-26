@@ -38,4 +38,11 @@ interface AdapterInterface
      * @return array<int, mixed>
      */
     public function fetchCol($sql, $bind = []);
+
+    /**
+     * @param string|Select $sql
+     * @param mixed $bind
+     * @return string|false
+     */
+    public function fetchOne($sql, $bind = []);
 }

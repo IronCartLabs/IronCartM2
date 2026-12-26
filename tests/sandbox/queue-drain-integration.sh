@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+#
+# IronCart_Scan: queue-drain integration assertion (sandbox only).
+#
+# Proves on a real Magento that the ironcart_scan_consumer_drain cron job
+# (Cron\DrainScanConsumer) always returns, and that it does not lose a
+# queued scan. Magento's queue consumer waits for a message by default
+# (Magento\Framework\MessageQueue\CallbackInvoker), so a drain without an
+# idle limit stays `running` until somebody queues a scan. See
+# IronCartLabs/IronCartM2#249.
+#
+# Runs on the CI runner (or a developer machine) from the module root,
+# against the docker-compose sandbox after setup:install + setup:upgrade:
+#
+#   bash tests/sandbox/queue-drain-integration.sh
+#
+# Every cron tick below runs in the foreground under `timeout`, so a drain
+# that waits forever fails the script instead of hanging the CI job. Each
+# case reports its own failure and the script carries on, so one run shows
+# every case. Cases:
+#   1. Nothing queued: the tick ends `success` within a few seconds.
+#   2. A `queued` row whose queue message is gone (or was taken by another
+#      consumer): same, and the row is left alone.
+#   3. Two queued scans: one tick runs exactly one, the next tick runs the
+#      other. Nothing is lost when a tick stops.
+#   4. A queued scan on a store whose lock provider is `file` instead of
+#      the default `db`. File locks are not re-entrant within a process.
+#   5. A queued scan with Magento's own consumers_runner active, and the
+#      consumer process it starts goes away again.
+#
+# No scan is uploaded and no outbound request is made: the hosted features
+# stay at their default (off).
+#
+# Copyright (c) Ironcart (https://ironcart.dev). Licensed under MIT.
+
+set -euo pipefail
+
+COMPOSE=(docker compose -f tests/sandbox/docker-compose.yml)
+DRAIN_JOB=ironcart_scan_consumer_drain
+IDLE_TICK_TIMEOUT=45
+IDLE_JOB_MAX_SECONDS=10
+SCAN_TICK_TIMEOUT=240
+failures=0
+
+query() {
+    "${COMPOSE[@]}" exec -T mariadb mariadb -umagento -pmagento magento -N -B -e "$1"
+}
+
+magento() {
+    "${COMPOSE[@]}" exec -T magento php bin/magento "$@"
+}
+
+fail() {
+    echo "::error::$1"
+    failures=$((failures + 1))
+}
+
+# Queue one scan the way the admin button does; prints the run id.
+publish_scan() {
+    "${COMPOSE[@]}" exec -T magento php <<'PHP'
+<?php
+require 'app/bootstrap.php';
+$om = \Magento\Framework\App\Bootstrap::create(BP, $_SERVER)->getObjectManager();
+$om->get(\Magento\Framework\App\State::class)->setAreaCode('global');
+echo $om->get(\IronCart\Scan\Model\ScanRunPublisher::class)->publish('cli');
+PHP
+}
+
+run_status() {
+    query "SELECT status FROM ironcart_scan_run WHERE entity_id = $1"
+}
+
+# Make one job due now and run its cron group in the foreground, in the
+# process Magento would normally start for the group.
+# Sets tick_rc (124 = killed by timeout), tick_status and tick_seconds
+# (executed_at to finished_at of the job's cron_schedule row).
+tick() {
+    local group="$1" job="$2" limit="$3" row
+    query "DELETE FROM cron_schedule WHERE job_code = '${job}'"
+    query "INSERT INTO cron_schedule (job_code, status, created_at, scheduled_at) VALUES ('${job}', 'pending', UTC_TIMESTAMP(), UTC_TIMESTAMP())"
+    tick_rc=0
+    "${COMPOSE[@]}" exec -T magento timeout -k 5 "${limit}" \
+        php bin/magento cron:run --group="${group}" --bootstrap=standaloneProcessStarted=1 || tick_rc=$?
+    row="$(query "SELECT status, IFNULL(TIMESTAMPDIFF(SECOND, executed_at, finished_at), -1) FROM cron_schedule WHERE job_code = '${job}' ORDER BY schedule_id LIMIT 1")"
+    read -r tick_status tick_seconds <<<"${row}"
+    echo "${job}: cron exit=${tick_rc}, row status=${tick_status}, job seconds=${tick_seconds}"
+}
+
+assert_idle_tick() {
+    tick ironcart_scan "${DRAIN_JOB}" "${IDLE_TICK_TIMEOUT}"
+    if [ "${tick_rc}" -eq 124 ]; then
+        fail "$1: the drain was still running after ${IDLE_TICK_TIMEOUT}s and had to be killed (see IronCartLabs/IronCartM2#249)."
+    elif [ "${tick_status}" != success ]; then
+        fail "$1: the drain's cron_schedule row ended '${tick_status}', expected 'success'."
+    elif [ "${tick_seconds}" -gt "${IDLE_JOB_MAX_SECONDS}" ]; then
+        fail "$1: the drain took ${tick_seconds}s, expected at most ${IDLE_JOB_MAX_SECONDS}s."
+    else
+        echo "OK: $1"
+    fi
+}
+
+expect_status() {
+    local actual
+    actual="$(run_status "$2")"
+    if [ "${actual}" = "$3" ]; then
+        echo "OK: $1: run $2 is ${actual}"
+    else
+        fail "$1: run $2 is '${actual}', expected '$3'."
+    fi
+}
+
+echo "=== 1. nothing queued"
+assert_idle_tick "empty queue"
+
+echo "=== 2. queued row without a queue message"
+query "INSERT INTO ironcart_scan_run (status, triggered_by) VALUES ('queued', 'cli')"
+orphan="$(query "SELECT MAX(entity_id) FROM ironcart_scan_run")"
+assert_idle_tick "queued row without a message"
+expect_status "queued row without a message" "${orphan}" queued
+query "DELETE FROM ironcart_scan_run WHERE entity_id = ${orphan}"
+
+echo "=== 3. two queued scans, one per tick"
+first="$(publish_scan)"
+second="$(publish_scan)"
+tick ironcart_scan "${DRAIN_JOB}" "${SCAN_TICK_TIMEOUT}"
+expect_status "first tick" "${first}" succeeded
+expect_status "first tick" "${second}" queued
+tick ironcart_scan "${DRAIN_JOB}" "${SCAN_TICK_TIMEOUT}"
+expect_status "second tick" "${second}" succeeded
+
+echo "=== 4. queued scan with the file lock provider"
+magento setup:config:set -n --lock-provider=file --lock-file-path=/var/www/html/var/ironcart-test-locks
+run="$(publish_scan)"
+tick ironcart_scan "${DRAIN_JOB}" "${SCAN_TICK_TIMEOUT}"
+expect_status "file lock provider" "${run}" succeeded
+magento setup:config:set -n --lock-provider=db
+
+echo "=== 5. queued scan with Magento's consumers_runner active"
+query "UPDATE queue_message_status s JOIN queue q ON q.id = s.queue_id SET s.status = 4 WHERE q.name = 'ironcart.scan.run.queue'"
+run="$(publish_scan)"
+tick consumers consumers_runner "${SCAN_TICK_TIMEOUT}"
+for _ in $(seq 1 24); do
+    tick ironcart_scan "${DRAIN_JOB}" "${SCAN_TICK_TIMEOUT}"
+    status="$(run_status "${run}")"
+    case "${status}" in succeeded | failed) break ;; esac
+    sleep 5
+done
+expect_status "consumers_runner active" "${run}" succeeded
+
+consumer_alive() {
+    "${COMPOSE[@]}" exec -T magento bash -c \
+        'cat /proc/[0-9]*/cmdline 2>/dev/null | tr "\0" " " | grep -q "queue:consumers:start [i]roncartScanRunConsumer"'
+}
+gone=0
+for _ in $(seq 1 12); do
+    if ! consumer_alive; then
+        gone=1
+        break
+    fi
+    sleep 5
+done
+if [ "${gone}" -eq 1 ]; then
+    echo "OK: no idle ironcartScanRunConsumer process is left behind"
+else
+    fail "the ironcartScanRunConsumer process started by consumers_runner is still waiting on an empty queue after 60s."
+fi
+
+echo "--- var/log/ironcart_scan.log (tail):"
+"${COMPOSE[@]}" exec -T magento bash -c 'tail -n 20 var/log/ironcart_scan.log 2>/dev/null || echo "(no such file)"'
+
+# Leave no module rows for cron-schedule-integration.sh, which asserts that
+# Magento creates them itself.
+query "DELETE FROM cron_schedule WHERE job_code LIKE 'ironcart_scan%'"
+
+if [ "${failures}" -ne 0 ]; then
+    echo "queue-drain-integration: ${failures} failure(s)"
+    exit 1
+fi
+echo "queue-drain-integration: PASS"

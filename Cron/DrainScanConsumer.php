@@ -17,26 +17,28 @@
  * edit in `app/etc/env.php`. Neither is required now — see
  * IronCartLabs/IronCartM2#140.
  *
- * Execution semantics:
+ * Execution semantics (IronCartLabs/IronCartM2#249):
  *
- *   - Bounded by both message count ({@see self::MAX_MESSAGES}) and a
- *     wall-clock budget ({@see self::MAX_RUNTIME_SECONDS}) so a single
- *     tick cannot overlap the next minute's tick.
- *   - Try-locks {@see self::LOCK_NAME} with a 0-second timeout. If the
- *     lock is already held (because the operator is running a dedicated
- *     `bin/magento queue:consumers:start ironcartScanRunConsumer`
- *     supervisor under the same lock, OR Magento core's
- *     `consumers_runner` cron group is currently driving the same
- *     consumer), the handler logs a single info line and exits clean.
- *     This keeps existing Option A users working without double-
- *     draining the queue.
- *   - The same lock name is acquired INSIDE
- *     {@see \IronCart\Scan\Model\ScanRunConsumer::process()} per
- *     IronCartLabs/IronCartM2#155 so that ANY driver of the consumer
- *     — this cron, the supervisor, or core's `consumers_runner` —
- *     collapses onto a single execution slot. Two consumer processes
- *     claiming different messages at the same minute will not race
- *     `checkRegistry->runAll()` in parallel.
+ *   - Nothing queued: one indexed SELECT on `ironcart_scan_run` and out.
+ *     The consumer, and with it the check registry, is not even built.
+ *   - Something queued: at most {@see self::MAX_MESSAGES} message is
+ *     processed. If the message is not there (another consumer took it,
+ *     or it was lost), the consumer gives up after the `maxIdleTime` in
+ *     `etc/queue_consumer.xml`, about one second. Without that limit
+ *     Magento's consumer waits for a message forever by default
+ *     (`Magento\Framework\MessageQueue\CallbackInvoker`).
+ *   - The only long part of a tick is therefore the scan itself. It is
+ *     not interrupted; {@see self::MAX_RUNTIME_SECONDS} only logs.
+ *   - Ticks do not overlap: Magento's cron runs one instance of a job at
+ *     a time, and {@see \IronCart\Scan\Model\ScanRunConsumer::process()}
+ *     takes {@see self::LOCK_NAME} around every scan, whichever process
+ *     drives the consumer (this cron, a supervisor, or Magento core's
+ *     `consumers_runner`). See IronCartLabs/IronCartM2#155.
+ *   - This class only looks at that lock and skips the tick while a scan
+ *     is running elsewhere. It must not hold it: Magento's `file`,
+ *     `cache` and `zookeeper` lock providers are not re-entrant, so the
+ *     handler would find the lock taken by its own process and put the
+ *     message back on the queue, every tick.
  *   - All exceptions are caught and logged via the existing
  *     `ironcart_scan_cron` Monolog channel (wired in `etc/di.xml`).
  *     The handler never throws — a single bad message in the queue
@@ -50,6 +52,8 @@ declare(strict_types=1);
 
 namespace IronCart\Scan\Cron;
 
+use IronCart\Scan\Model\Notification\ConsumerStalledPredicate;
+use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\Lock\LockManagerInterface;
 use Magento\Framework\MessageQueue\ConsumerFactory;
 use Psr\Log\LoggerInterface;
@@ -91,34 +95,29 @@ class DrainScanConsumer
      * A backlog therefore drains at one scan/minute by design — operators
      * with a persistent backlog should run a dedicated long-lived
      * `bin/magento queue:consumers:start ironcartScanRunConsumer`
-     * supervisor (the documented Option A path in the README), which
-     * coordinates with this cron handler via {@see self::LOCK_NAME}.
+     * supervisor (the documented Option A path in the README).
      */
     public const MAX_MESSAGES = 1;
 
     /**
-     * Wall-clock budget for a single tick, in seconds. Magento's cron
-     * tick interval is one minute; capping the drain at 55s guarantees
-     * one tick cannot overlap the next, even when the consumer factory
-     * itself takes a couple of seconds to construct on a cold app
-     * container.
+     * A tick that takes longer than this many seconds is logged as a
+     * warning. It is not a limit: a running scan is never interrupted.
+     * Magento's cron interval is one minute, so a longer tick makes the
+     * next one skip.
      */
     public const MAX_RUNTIME_SECONDS = 55;
 
     /**
-     * Named lock both this cron handler and a long-lived
-     * `queue:consumers:start ironcartScanRunConsumer` supervisor
-     * contend on. The 0-second timeout is intentional: if the lock is
-     * already held we want to bail immediately, not block the whole
-     * cron group while a supervisor finishes its current batch.
-     *
-     * The name is stable across versions so an operator switching
-     * between Option A (supervisor) and Option C (this cron) does not
-     * have to flush any state.
+     * Named lock that {@see \IronCart\Scan\Model\ScanRunConsumer} holds
+     * while a scan runs. Only checked here, never taken; see the file
+     * docblock.
      */
     public const LOCK_NAME = 'ironcart_scan_consumer_drain';
 
+    private const RUN_TABLE = 'ironcart_scan_run';
+
     public function __construct(
+        private readonly ResourceConnection $resourceConnection,
         private readonly ConsumerFactory $consumerFactory,
         private readonly LockManagerInterface $lockManager,
         private readonly LoggerInterface $logger
@@ -135,20 +134,19 @@ class DrainScanConsumer
      */
     public function execute(): void
     {
-        // Lock-skip path. A 0-second timeout means "try once, fail
-        // immediately" — exactly what we want when a supervisor
-        // process is already draining the same queue under the same
-        // lock name.
-        if (!$this->lockManager->lock(self::LOCK_NAME, 0)) {
-            $this->logger->info(
-                'IronCart_Scan: cron consumer drain skipped — lock held by another process'
-                . ' (long-lived supervisor or overlapping tick).',
-                ['lock_name' => self::LOCK_NAME, 'consumer' => self::CONSUMER_NAME]
-            );
-            return;
-        }
-
         try {
+            if (!$this->hasQueuedRun()) {
+                return;
+            }
+
+            if ($this->lockManager->isLocked(self::LOCK_NAME)) {
+                $this->logger->info(
+                    'IronCart_Scan: cron consumer drain skipped — another process is running a scan.',
+                    ['lock_name' => self::LOCK_NAME, 'consumer' => self::CONSUMER_NAME]
+                );
+                return;
+            }
+
             $this->drain();
         } catch (Throwable $e) {
             // Catch-all: the consumer's own handler is responsible for
@@ -160,17 +158,30 @@ class DrainScanConsumer
                 'IronCart_Scan: cron consumer drain failed',
                 ['exception' => $e, 'consumer' => self::CONSUMER_NAME]
             );
-        } finally {
-            $this->lockManager->unlock(self::LOCK_NAME);
         }
     }
 
     /**
-     * Drive the configured consumer for at most {@see self::MAX_MESSAGES}
-     * messages, or until the wall-clock budget is exhausted. Magento's
-     * {@see ConsumerFactory::get()} accepts an explicit max-messages
-     * argument; we pass the same value to `process()` so the consumer
-     * exits cleanly when the queue is empty rather than blocking.
+     * Is any run waiting? {@see \IronCart\Scan\Model\ScanRunPublisher}
+     * saves the row before it publishes the message, so a waiting message
+     * for a new run always has a `queued` row. Reading the row works the
+     * same whatever queue connection the store uses.
+     */
+    private function hasQueuedRun(): bool
+    {
+        $connection = $this->resourceConnection->getConnection();
+        $select = $connection->select()
+            ->from($this->resourceConnection->getTableName(self::RUN_TABLE), ['entity_id'])
+            ->where('status = ?', ConsumerStalledPredicate::STATUS_QUEUED)
+            ->limit(1);
+
+        return $connection->fetchOne($select) !== false;
+    }
+
+    /**
+     * Process at most {@see self::MAX_MESSAGES} message. `process()`
+     * returns after that message, or after the consumer's `maxIdleTime`
+     * if there is none.
      */
     private function drain(): void
     {
@@ -179,10 +190,8 @@ class DrainScanConsumer
         $consumer = $this->consumerFactory->get(self::CONSUMER_NAME, self::MAX_MESSAGES);
         $consumer->process(self::MAX_MESSAGES);
 
-        // The wall-clock guard is informational rather than enforced
-        // mid-loop because `process()` is a single bounded call — we
-        // log if we overran so operators can tune MAX_MESSAGES down
-        // without having to spelunk through Magento's cron log.
+        // Informational: tells the operator that scans on this store
+        // take longer than the cron interval.
         if (microtime(true) > $deadline) {
             $this->logger->warning(
                 'IronCart_Scan: cron consumer drain exceeded wall-clock budget',

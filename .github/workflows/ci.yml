@@ -702,6 +702,18 @@ jobs:
                   print('file-integrity finding:', json.dumps(f, sort_keys=True))
           PY
 
+      - name: "Assert the queue drain returns and loses no scan (#249)"
+        # Runs the every-minute drain job against an empty queue, a lost
+        # message, queued scans, the file lock provider and Magento's own
+        # consumers_runner. Every tick runs under `timeout`, so a drain
+        # that waits forever fails the step instead of hanging the job.
+        working-directory: module
+        timeout-minutes: 15
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+          MAGENTO_SRC_HOST: ${{ github.workspace }}/.magento
+        run: bash tests/sandbox/queue-drain-integration.sh
+
       - name: "Assert cron:run schedules the module cron jobs (#243)"
         # A cron group with no etc/cron_groups.xml declaration is never
         # scheduled by Magento, so the continuous-monitoring job and the
@@ -1694,6 +1706,18 @@ jobs:
           assert ic072 == [], f'unexpected IC-072 findings on clean install: {ic072}'
           print('scan.json OK:', json.dumps(data['summary']))
           PY
+
+      - name: "Assert the queue drain returns and loses no scan (#249)"
+        # Runs the every-minute drain job against an empty queue, a lost
+        # message, queued scans, the file lock provider and Magento's own
+        # consumers_runner. Every tick runs under `timeout`, so a drain
+        # that waits forever fails the step instead of hanging the job.
+        working-directory: module
+        timeout-minutes: 15
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+          MAGENTO_SRC_HOST: ${{ github.workspace }}/.magento
+        run: bash tests/sandbox/queue-drain-integration.sh
 
       - name: Surface sandbox logs on failure
         if: failure()

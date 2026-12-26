@@ -20,11 +20,7 @@
  / `use_separate_process` is 1, as in Magento's own `index` and
  / `consumers` groups, so the module's jobs run in their own PHP process
  / and cannot delay or take down the store's other cron jobs. That
- / matters for the queue drain: on an empty queue Magento's consumer
- / waits for a message (deployment config
- / `queue/consumers_wait_for_messages`, default 1), so the drain job can
- / stay `running` for a long time. Observed on Magento 2.4.8-p2 in CI;
- / the upload job then runs from the next cron tick.
+ / matters because both jobs can run a full scan.
  /
  / tests/sandbox/cron-schedule-integration.sh asserts on a real Magento
  / that `bin/magento cron:run` creates cron_schedule rows for both jobs

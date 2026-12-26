@@ -50,4 +50,14 @@ class Select
     {
         return $this;
     }
+
+    /**
+     * @param int|null $count
+     * @param int|null $offset
+     * @return $this
+     */
+    public function limit($count = null, $offset = null)
+    {
+        return $this;
+    }
 }

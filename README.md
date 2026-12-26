@@ -218,11 +218,11 @@ The admin **Run Scan Now** button (System > Tools > Security Scans > Run Scan No
 
 As long as Magento's own cron is running (`bin/magento cron:install`, the standard Magento prerequisite), queued scans drain automatically — the module ships its own cron job (`ironcart_scan_consumer_drain`, in `etc/crontab.xml`) that drives `ironcartScanRunConsumer` every minute. **No `app/etc/env.php` changes required.**
 
-A fresh **Run Scan Now** click flips from `QUEUED` to a terminal status within one or two cron ticks. The drain is bounded by both message count and a wall-clock budget so a single tick cannot overlap the next.
+A fresh **Run Scan Now** click flips from `QUEUED` to a terminal status within one or two cron ticks. The drain runs at most one scan per tick, so a backlog drains at about one scan per minute. With nothing queued it does one database lookup and exits. It has no time limit of its own: a running scan is never cut off, and if one takes longer than a minute the next tick is skipped rather than run alongside it.
 
 ### Already running a dedicated consumer supervisor?
 
-If your hosting setup already runs `bin/magento queue:consumers:start ironcartScanRunConsumer` under a long-lived supervisor (systemd unit, supervisord, pm2, etc.), that keeps working. The module's cron tick try-locks a named lock with a 0s timeout and exits clean when the supervisor holds it, so the queue is never double-drained. Example systemd unit:
+If your hosting setup already runs `bin/magento queue:consumers:start ironcartScanRunConsumer` under a long-lived supervisor (systemd unit, supervisord, pm2, etc.), that keeps working. The module's cron tick skips while the supervisor is running a scan, and each queued scan is handed to one consumer only, so the queue is never double-drained. Without `--max-messages`, as below, the supervisor waits for scans indefinitely. With `--max-messages` it also exits after about a second on an empty queue, so your process manager must restart it. Example systemd unit:
 
 ```ini
 [Service]
