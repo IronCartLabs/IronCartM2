@@ -56,6 +56,7 @@ namespace IronCart\Scan\Check\Upload;
 
 use IronCart\Scan\Check\License\LicenseConfig;
 use IronCart\Scan\Check\PatchLevel\ComposerLockReader;
+use IronCart\Scan\Check\Support\StorefrontStore;
 use IronCart\Scan\Model\ModuleVersion;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\App\ProductMetadataInterface;
@@ -94,6 +95,7 @@ class UploadPayloadBuilder
         private readonly ComposerLockReader $composerLockReader,
         private readonly ScopeConfigInterface $scopeConfig,
         private readonly ModuleVersion $moduleVersion,
+        private readonly StorefrontStore $storefrontStore,
         private readonly ?LicenseConfig $licenseConfig = null
     ) {
     }
@@ -248,15 +250,21 @@ class UploadPayloadBuilder
 
     /**
      * Prefer the secure base URL; fall back to the unsecure one if the
-     * store hasn't configured HTTPS yet.
+     * store hasn't configured HTTPS yet. Always the storefront's URL: the
+     * current store is the admin store in a scheduled upload (#266).
      */
     private function resolveBaseUrl(): string
     {
-        $secure = $this->scopeConfig->getValue(self::CONFIG_BASE_URL, ScopeInterface::SCOPE_STORE);
+        $storeId = $this->storefrontStore->get()->getId();
+        $secure = $this->scopeConfig->getValue(self::CONFIG_BASE_URL, ScopeInterface::SCOPE_STORE, $storeId);
         if (is_string($secure) && $secure !== '') {
             return $secure;
         }
-        $unsecure = $this->scopeConfig->getValue(self::CONFIG_FALLBACK_BASE_URL, ScopeInterface::SCOPE_STORE);
+        $unsecure = $this->scopeConfig->getValue(
+            self::CONFIG_FALLBACK_BASE_URL,
+            ScopeInterface::SCOPE_STORE,
+            $storeId
+        );
         return is_string($unsecure) ? $unsecure : '';
     }
 

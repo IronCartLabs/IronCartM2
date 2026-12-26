@@ -68,6 +68,13 @@ Notes on the shape:
 - `store.base_url` is normalised to lowercase host with no trailing
   slash. The server disambiguates uploads by `(account_id, base_url)`,
   so a stable canonical form is required.
+- `store.base_url` is the storefront URL, never a custom admin URL
+  (**Stores > Configuration > Advanced > Admin > Admin Base URL**). A
+  scheduled upload always reads it for the default store view. So does a
+  command-line upload, unless `MAGE_RUN_CODE` selects another store; then
+  that store's URL is sent. Using both can give two store entries on
+  ironcart.dev: see
+  [Continuous monitoring](../README.md#continuous-monitoring-optional).
 - `store.magento_edition` is lowercased — `community`, `enterprise`, or
   `cloud`.
 - Findings preserve the v0 evidence shape but with the canonical key

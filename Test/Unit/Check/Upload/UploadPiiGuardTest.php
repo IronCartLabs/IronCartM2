@@ -35,6 +35,7 @@ use IronCart\Scan\Check\Admin\AdminUserInventoryCheck;
 use IronCart\Scan\Check\AdminAudit\RecentActionsCheck;
 use IronCart\Scan\Check\PatchLevel\ComposerLockReader;
 use IronCart\Scan\Check\ScanSession;
+use IronCart\Scan\Check\Support\StorefrontStore;
 use IronCart\Scan\Check\Upload\UploadPayloadBuilder;
 use IronCart\Scan\Check\Upload\UploadPiiGuard;
 use IronCart\Scan\Model\ModuleVersion;
@@ -564,7 +565,8 @@ class UploadPiiGuardTest extends TestCase
             // empty package list, which is all this test needs.
             new ComposerLockReader(self::MODULE_ROOT . '/does-not-exist.lock'),
             $scope,
-            $this->createConfiguredMock(ModuleVersion::class, ['get' => 'test-module-version'])
+            $this->createConfiguredMock(ModuleVersion::class, ['get' => 'test-module-version']),
+            $this->createMock(StorefrontStore::class)
         );
     }
 }
