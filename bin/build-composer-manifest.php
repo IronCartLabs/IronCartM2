@@ -35,6 +35,21 @@ const SCHEMA_VERSION = 'v0';
 const SUPPORTED_EDITION = 'community';
 const ALGORITHM = 'sha1';
 
+/**
+ * Advisory IDs that may not block the version resolve, per Magento version
+ * (#265). Written only to the temporary project's composer.json, which is
+ * deleted after the build. Never part of a manifest or of this module's
+ * composer.json. Every other advisory still blocks.
+ *
+ * Magento 2.4.9 requires predis/predis ^2.0 and all 2.x releases are
+ * covered by these three. The reason for each ID and the removal condition
+ * are on SANDBOX_PREDIS2_ADVISORY_IGNORES in .github/workflows/ci.yml;
+ * remove both together. Do not add IDs without agent:security review.
+ */
+const ADVISORY_IGNORES = [
+    '2.4.9' => ['PKSA-9dc3-9gw5-3ypy', 'PKSA-hqv4-17sz-1xjt', 'PKSA-b567-hr8h-6y87'],
+];
+
 main($argv);
 
 function main(array $argv): void
@@ -133,6 +148,7 @@ function composerCreateProject(string $version, string $workdir): void
         escapeshellarg($workdir),
         escapeshellarg($version)
     ));
+    ignoreAdvisories($workdir . '/composer.json', ADVISORY_IGNORES[$version] ?? []);
     // Step 2: resolve and write composer.lock without extracting vendor/.
     // Extension requirements are ignored because they do not change which
     // dist (and so which shasum) gets locked; the PHP version still counts.
@@ -142,6 +158,35 @@ function composerCreateProject(string $version, string $workdir): void
         escapeshellarg($workdir),
         escapeshellarg('ext-*')
     ));
+}
+
+/**
+ * Lift version blocking for the given advisory IDs in the temporary project.
+ *
+ * @param list<string> $ids
+ */
+function ignoreAdvisories(string $composerJsonPath, array $ids): void
+{
+    if ($ids === []) {
+        return;
+    }
+    // Decoded to objects, not arrays, so empty `{}` values survive.
+    $project = json_decode((string)file_get_contents($composerJsonPath), false, 32, JSON_THROW_ON_ERROR);
+    $project->config ??= new stdClass();
+    $project->config->audit ??= new stdClass();
+    $project->config->audit->ignore ??= new stdClass();
+    foreach ($ids as $id) {
+        $project->config->audit->ignore->{$id} = [
+            'apply' => 'block',
+            'reason' => 'IronCartM2#265: no fixed release that this Magento version accepts. Lockfile-only build.',
+        ];
+    }
+    $json = json_encode($project, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    if (file_put_contents($composerJsonPath, $json . "\n") === false) {
+        fwrite(STDERR, "ERROR: failed to write {$composerJsonPath}\n");
+        exit(1);
+    }
+    fwrite(STDOUT, '  Advisories not blocking this resolve: ' . implode(', ', $ids) . "\n");
 }
 
 function runComposer(string $cmd): void

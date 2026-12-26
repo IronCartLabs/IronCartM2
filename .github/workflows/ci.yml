@@ -7,6 +7,11 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    # Weekly full matrix on `main` (#265), Mondays 05:17 UTC. New Composer
+    # advisories can break a Magento install with no commit on our side.
+    # The `report-scheduled-failure` job opens an issue if it is not green.
+    - cron: '17 5 * * 1'
 
 # Cancel superseded runs on the same PR / branch.
 concurrency:
@@ -1418,14 +1423,14 @@ jobs:
           MAGENTO_SRC_HOST: ${{ github.workspace }}/.magento
         run: docker compose -f tests/sandbox/docker-compose.yml down --volumes --remove-orphans
 
-  # Full compat matrix — gated on the `v0` label or `main` pushes, AND
-  # on the INTEGRATION_ENABLED repo variable (Magento auth wiring; see
-  # the comment on the `integration` job above).
+  # Full compat matrix — gated on the `v0` label, `main` pushes or the
+  # weekly schedule, AND on the INTEGRATION_ENABLED repo variable (Magento
+  # auth wiring; see the comment on the `integration` job above).
   # Models the constraint via job-level `if:` so the default-PR run keeps
   # free-tier GHA minutes lean (one integration cell + lint + unit-matrix).
   integration-full-matrix:
     name: Integration (full) — Magento ${{ matrix.magento }} / PHP ${{ matrix.php }}
-    if: ${{ vars.INTEGRATION_ENABLED == 'true' && (contains(github.event.pull_request.labels.*.name, 'v0') || github.event_name == 'push') }}
+    if: ${{ vars.INTEGRATION_ENABLED == 'true' && (contains(github.event.pull_request.labels.*.name, 'v0') || github.event_name == 'push' || github.event_name == 'schedule') }}
     runs-on: ubuntu-latest
     needs: [lint, unit]
     timeout-minutes: 30
@@ -1758,3 +1763,38 @@ jobs:
           PHP_VERSION: ${{ matrix.php }}
           MAGENTO_SRC_HOST: ${{ github.workspace }}/.magento
         run: docker compose -f tests/sandbox/docker-compose.yml down --volumes --remove-orphans
+
+  # Opens an issue when the weekly run is not fully green, or comments on
+  # the one that is already open (#265). Any result other than success
+  # counts, including a skipped matrix. `!cancelled()` keeps a run that was
+  # superseded by a push quiet. The only job here with a write permission;
+  # it checks out no code and never runs on pull requests.
+  report-scheduled-failure:
+    name: Report weekly matrix failure
+    if: ${{ !cancelled() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')) }}
+    needs: [i18n, lint, php85-validation, unit, integration, integration-composer, integration-hyva, integration-full-matrix]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TITLE: Weekly full matrix failed on main
+        run: |
+          set -euo pipefail
+          number="$(gh issue list --state open --label agent:ops --limit 200 --json number,title \
+            --jq 'map(select(.title == env.TITLE)) | .[0].number // empty')"
+          if [ -n "${number}" ]; then
+            gh issue comment "${number}" --body "Not green again: ${RUN_URL}"
+          else
+            gh issue create --title "${TITLE}" --label agent:ops --label priority:high \
+              --body "The weekly CI run on \`main\` is not green: ${RUN_URL}
+
+          **Goal:** find the cause and get the full matrix green. A new Composer advisory is a common cause (#252, #259).
+
+          **Acceptance criteria:** all jobs pass on \`main\`. Close this issue then; later failures add a comment here while it is open."
+          fi
