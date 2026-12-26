@@ -25,7 +25,6 @@ declare(strict_types=1);
 
 namespace IronCart\Scan\Console\Command;
 
-use IronCart\Scan\Check\License\UpgradeNagEmitter;
 use IronCart\Scan\Check\ScanSession;
 use IronCart\Scan\Check\Upload\UploadRunner;
 use IronCart\Scan\Check\Upload\UploadRunnerOutcome;
@@ -74,7 +73,6 @@ class ScanCommand extends Command
         private readonly ReportRenderer $reportRenderer,
         private readonly ScanSession $session,
         private readonly UploadRunner $uploadRunner,
-        private readonly ?UpgradeNagEmitter $upgradeNagEmitter = null,
         ?string $name = null
     ) {
         parent::__construct($name);
@@ -121,7 +119,7 @@ class ScanCommand extends Command
                 self::OPTION_UPLOAD,
                 null,
                 InputOption::VALUE_NONE,
-                (string) __('After the scan completes, upload the findings to ironcart.dev for hosted viewing. Requires Stores → Configuration → Ironcart → Scan Upload → Enable, plus a token. Off by default. Sends the findings with their evidence, the composer package list, the Magento version and edition, the module version, the store base URL and, if one is configured, the Pro license blob. Admin usernames and values derived from them are never sent. See docs/UPLOAD.md.')
+                (string) __('After the scan completes, upload the findings to ironcart.dev for hosted viewing. Requires Stores → Configuration → Ironcart → Scan Upload → Enable, plus an upload token, which Ironcart issues to Recon subscribers on request. Off by default. Sends the findings with their evidence, the composer package list, the Magento version and edition, the module version, the store base URL and, if one is configured, the Pro license blob. Admin usernames and values derived from them are never sent. See docs/UPLOAD.md.')
             )
             ->addOption(
                 self::OPTION_LICENSE,
@@ -253,18 +251,6 @@ class ScanCommand extends Command
         }
 
         if ($outcome->exitCode === UploadRunnerOutcome::EXIT_OK) {
-            // #104 — free-tier Pro upgrade nag. Only the success path
-            // gets the nag; the 402 (`EXIT_QUOTA_EXCEEDED`) free-cap-
-            // reached path already prints its own upgrade message via
-            // the runner's stderr and would otherwise double-nag the
-            // operator. Suppressed entirely when a license blob is
-            // configured (regardless of whether it verifies — see
-            // {@see UpgradeNagEmitter} class docblock).
-            $nag = $this->upgradeNagEmitter?->cliMessage();
-            if ($nag !== null) {
-                $output->writeln($nag);
-            }
-
             return self::EXIT_OK;
         }
 

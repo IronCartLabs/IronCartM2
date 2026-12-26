@@ -77,7 +77,13 @@ class UploadRunnerTest extends TestCase
         self::assertNotSame(UploadRunnerOutcome::EXIT_OK, $outcome->exitCode);
         self::assertSame(UploadRunnerOutcome::EXIT_MISCONFIGURED, $outcome->exitCode);
         self::assertSame([], $client->invocations, 'Missing token must never open a socket');
-        self::assertStringContainsString('no token configured', $outcome->stderr);
+        self::assertSame(
+            'Upload enabled but no token configured. Nothing was uploaded. Uploading needs a Recon '
+            . 'subscription. Ironcart issues upload tokens to subscribers on request: '
+            . 'https://ironcart.dev/contact . Paste the token at '
+            . 'Stores → Configuration → Ironcart → Scan Upload → Token.',
+            $outcome->stderr
+        );
     }
 
     public function testHostMismatchIsRejected(): void
@@ -431,6 +437,7 @@ class UploadRunnerTest extends TestCase
 
         self::assertSame(UploadRunnerOutcome::EXIT_QUOTA_EXCEEDED, $outcome->exitCode);
         self::assertStringContainsString('upgrade required', $outcome->stderr);
+        self::assertStringContainsString('need a Recon subscription', $outcome->stderr);
         self::assertStringContainsString(
             'https://ironcart.dev/pricing?from=cron-402',
             $outcome->stderr

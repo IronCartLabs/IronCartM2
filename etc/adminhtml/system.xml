@@ -70,9 +70,11 @@
                     <strong>What is never sent:</strong> your Magento admin email, customer or order
                     PII, secrets, or any cookies/sessions from this server.<br/>
                     <br/>
-                    To get a token: sign up at <a href="https://ironcart.dev/scanner" target="_blank">
-                    ironcart.dev/scanner</a> (or claim an existing anonymous scan) and copy the token
-                    into the field below.<br/>
+                    <strong>Uploading needs a Recon subscription.</strong> Without an upload token, a
+                    scan only writes a local report. Ironcart issues tokens to Recon subscribers on
+                    request: ask at
+                    <a href="https://ironcart.dev/contact" target="_blank">ironcart.dev/contact</a>,
+                    then paste the token into the field below.<br/>
                     <br/>
                     Full wire-contract documentation:
                     <a href="https://ironcart.dev/docs/scanner/upload" target="_blank">ironcart.dev/docs/scanner/upload</a>.
