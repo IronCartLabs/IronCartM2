@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/packagist/l/ironcartlabs/magento-scan)](LICENSE)
 [![PHP 8.1, 8.2, 8.3, 8.4, 8.5](https://img.shields.io/badge/PHP-8.1%20%7C%208.2%20%7C%208.3%20%7C%208.4%20%7C%208.5-777BB4)](https://packagist.org/packages/ironcartlabs/magento-scan)
 
-Read-only security checks for Magento 2 (Adobe Commerce and Magento Open Source), by [Ironcart][ironcart]. The module runs from `bin/magento` inside your store, so it can check things an external scanner cannot see: `composer.lock` advisories, admin 2FA coverage and stale admin accounts, `MAGE_MODE`, `app/etc/env.php` permissions, and risky PHP patterns in `app/code/`. 50 checks are registered, and 49 of them run with no account or licence. The result is a JSON report with severities and remediation links. The module is MIT-licensed and sends nothing to ironcart.dev unless you opt in.
+Read-only security checks for Magento 2 (Adobe Commerce and Magento Open Source), by [Ironcart][ironcart]. The module runs from `bin/magento` inside your store, so it can check things an external scanner cannot see: `composer.lock` advisories, admin 2FA coverage and stale admin accounts, `MAGE_MODE`, `app/etc/env.php` permissions, and risky PHP patterns in `app/code/`. 51 checks are registered, and 50 of them run with no account or licence. The result is a JSON report with severities and remediation links. The module is MIT-licensed and sends nothing to ironcart.dev unless you opt in.
 
 ## Install
 
@@ -54,7 +54,7 @@ Representative checks:
 - Content-Security-Policy posture probe against the storefront base URL
 - Webhook subscription hygiene (plaintext HTTP, missing signing secret, private-network destinations)
 
-50 checks are registered in `etc/di.xml`, and all of the code is MIT-licensed. 49 of them run with no account or licence. The 50th, the Recon file-integrity baseline diff (`Check/Integrity/FileHashCheck.php`, which reuses the IC-073 ID and adds IC-074), returns no findings without a verified Recon licence.
+51 checks are registered in `etc/di.xml`, and all of the code is MIT-licensed. 50 of them run with no account or licence. The 51st, the Recon file-integrity baseline diff (`Check/Integrity/FileHashCheck.php`, which reuses the IC-073 ID and adds IC-074), returns no findings without a verified Recon licence.
 
 ### Check IDs
 
@@ -66,6 +66,7 @@ The check inventory, in stable ID order. Each ID links to its reference page on 
 | [IC-002] | high     | PatchLevel  | Composer advisories against `composer.lock` |
 | [IC-003] | critical | PatchLevel  | Adobe hotfix VULN-39341 for CVE-2026-75650 (APSB26-146, exploited in the wild) not applied, detected by file signature; info when the file layout is unrecognised |
 | [IC-004] | critical | PatchLevel  | Adobe July 2026 isolated patch for CVE-2026-48356 (APSB26-73, exploited in the wild) not applied, detected by file signature; info when the patch status cannot be determined, or when the patch is applied but the REST cart-item upload code change is not present |
+| [IC-005] | critical | PatchLevel  | Adobe August 2026 isolated patch for CVE-2026-71362 (APSB26-92, exploited in the wild) not applied, detected by file signature; info when the patch status cannot be determined |
 | [IC-010] | high     | Admin       | Admin URL frontname is default `/admin` |
 | [IC-011] | medium   | Admin       | Stale active admin accounts (no login > 90d) |
 | [IC-012] | high     | Admin       | 2FA coverage across admin users |
@@ -315,6 +316,7 @@ MIT, see [LICENSE](LICENSE).
 [IC-002]: https://ironcart.dev/docs/checks/IC-002?utm_source=github-readme&utm_medium=oss-funnel&utm_campaign=oss-module-install
 [IC-003]: https://ironcart.dev/docs/checks/IC-003?utm_source=github-readme&utm_medium=oss-funnel&utm_campaign=oss-module-install
 [IC-004]: https://ironcart.dev/docs/checks/IC-004?utm_source=github-readme&utm_medium=oss-funnel&utm_campaign=oss-module-install
+[IC-005]: https://ironcart.dev/docs/checks/IC-005?utm_source=github-readme&utm_medium=oss-funnel&utm_campaign=oss-module-install
 [IC-010]: https://ironcart.dev/docs/checks/IC-010?utm_source=github-readme&utm_medium=oss-funnel&utm_campaign=oss-module-install
 [IC-011]: https://ironcart.dev/docs/checks/IC-011?utm_source=github-readme&utm_medium=oss-funnel&utm_campaign=oss-module-install
 [IC-012]: https://ironcart.dev/docs/checks/IC-012?utm_source=github-readme&utm_medium=oss-funnel&utm_campaign=oss-module-install
