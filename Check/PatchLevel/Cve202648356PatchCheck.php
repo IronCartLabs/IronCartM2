@@ -31,12 +31,20 @@
  *   - `IC-004` INFO     — the store could not be classified: a file is
  *                         missing, unreadable or customised, or the version
  *                         is one the signature is unverified for
- *   - no finding         — every signature file carries the patch
+ *   - `IC-004` INFO     — every signature file carries the patch, but the
+ *                         store lacks the upload code change described below
+ *   - no finding         — every signature file carries the patch and the
+ *                         upload code change is present
  *
- * "No finding" means Adobe's patch is present. GHSA-p3ch-8535-fp8j describes
- * the flaw as the REST cart-item custom-option upload and references a commit
- * that is in 2.4.9 but not in the July patch files. This check does not test
- * that endpoint and does not look for files already uploaded.
+ * Adobe states that the July patch fixes the CVE. GHSA-p3ch-8535-fp8j ties it
+ * to the REST cart-item custom-option upload and references magento2 commit
+ * 796c4ce, which adds the file in UPLOAD_CHANGE_FILE. 2.4.9 has that change;
+ * 2.4.6-p15, 2.4.7-p10 and 2.4.8-p5 do not, and their July patch files do not
+ * add it. On such a store the check cannot confirm that the upload is closed,
+ * so it says that instead of returning a clean result. It tests for the file,
+ * not the version, so the finding stops if Adobe ships the change later.
+ *
+ * This check does not test the endpoint or look for files already uploaded.
  *
  * Read-only. Makes no outbound network calls.
  *
@@ -75,6 +83,13 @@ class Cve202648356PatchCheck implements CheckInterface
         'https://experienceleague.adobe.com/en/docs/experience-cloud-kcs/kbarticles/ka-37421';
 
     /**
+     * File added by magento2 commit 796c4ce, which validates files sent
+     * through the REST cart-item custom options. Shipped from 2.4.9.
+     */
+    private const UPLOAD_CHANGE_FILE =
+        'vendor/magento/module-catalog/Model/Product/Option/Type/File/ImageContentProcessor.php';
+
+    /**
      * Versions whose July patch file is not public, so the signature could
      * not be checked against it.
      *
@@ -96,6 +111,21 @@ class Cve202648356PatchCheck implements CheckInterface
         . 'pub/media/custom_options/ and check that directory for files you do not recognise, because the '
         . 'patch does not remove files uploaded earlier. This check looks only for Adobe\'s patch; it does '
         . 'NOT test the upload endpoint or search for uploaded files.';
+
+    private const REMEDIATION_TEXT_UPLOAD_UNCONFIRMED =
+        'Confirm that your web server denies all access to pub/media/custom_options/, as Magento\'s own '
+        . '.htaccess file and nginx.conf.sample do, and check that directory for files you do not recognise. '
+        . 'Blocking web access does not stop the upload itself, so also consider a WAF rule that blocks file '
+        . 'uploads to the REST cart item endpoints (POST and PUT to /V1/guest-carts/<cart>/items and '
+        . '/V1/carts/<cart>/items, including /V1/carts/mine/items). '
+        . 'Magento 2.4.9 includes the code change. This check does NOT test the upload endpoint or search '
+        . 'for uploaded files.';
+
+    private const EXPLANATION_UPLOAD_UNCONFIRMED =
+        'Adobe\'s July 2026 patch is applied, and Adobe states that it fixes CVE-2026-48356 (APSB26-73). '
+        . 'GitHub\'s advisory (GHSA-p3ch-8535-fp8j) links the CVE to file uploads through REST cart item '
+        . 'custom options and to a code change that this store does not have. This check therefore cannot '
+        . 'confirm that the upload is closed. It has not found that the store is vulnerable.';
 
     private const EXPLANATION_UNKNOWN_FILES =
         'One or more patch signature files were missing, unreadable, or did not match the known pre- or '
@@ -158,7 +188,7 @@ class Cve202648356PatchCheck implements CheckInterface
 
         $vulnerable = in_array(self::STATE_VULNERABLE, $states, true);
         if (!$vulnerable && !in_array(self::STATE_UNKNOWN, $states, true)) {
-            return [];
+            return $this->patchedResult($states);
         }
 
         $version = (string) $this->productMetadata->getVersion();
@@ -179,6 +209,30 @@ class Cve202648356PatchCheck implements CheckInterface
         return [$this->finding(
             Severity::INFO,
             'CVE-2026-48356 patch status could not be determined',
+            $evidence
+        )];
+    }
+
+    /**
+     * Result for a store that has Adobe's patch in every signature file.
+     *
+     * @param array<string,string> $states
+     * @return list<array<string,mixed>>
+     */
+    private function patchedResult(array $states): array
+    {
+        if (is_file($this->root->join(self::UPLOAD_CHANGE_FILE))) {
+            return [];
+        }
+
+        $evidence = $this->evidence((string) $this->productMetadata->getVersion(), $states);
+        $evidence['remediation'] = self::REMEDIATION_TEXT_UPLOAD_UNCONFIRMED;
+        $evidence['missing_file'] = self::UPLOAD_CHANGE_FILE;
+        $evidence['explanation'] = self::EXPLANATION_UPLOAD_UNCONFIRMED;
+
+        return [$this->finding(
+            Severity::INFO,
+            'CVE-2026-48356: Adobe\'s July 2026 patch is applied, but the upload fix could not be confirmed',
             $evidence
         )];
     }

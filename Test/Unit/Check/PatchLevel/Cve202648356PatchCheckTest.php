@@ -25,6 +25,9 @@ class Cve202648356PatchCheckTest extends TestCase
         'Item.php.txt' => 'vendor/magento/module-catalog-inventory/Model/ResourceModel/Stock/Item.php',
     ];
 
+    private const UPLOAD_CHANGE_FILE =
+        'vendor/magento/module-catalog/Model/Product/Option/Type/File/ImageContentProcessor.php';
+
     private FilesystemSandbox $sandbox;
 
     protected function setUp(): void
@@ -106,14 +109,15 @@ class Cve202648356PatchCheckTest extends TestCase
     }
 
     /**
-     * The isolated patch leaves the version unchanged; 2.4.10-alpha1 ships
-     * the same code in the release.
+     * 2.4.9 ships the upload code change; 2.4.10-alpha1 ships the July patch
+     * as well.
      *
      * @dataProvider patchedVersions
      */
-    public function testStoreWithPatchedCodeReturnsNoFindings(string $version): void
+    public function testPatchedStoreWithUploadChangeReturnsNoFindings(string $version): void
     {
         $this->installAll('patched');
+        $this->sandbox->writeFile(self::UPLOAD_CHANGE_FILE, "<?php\n");
 
         self::assertSame([], $this->runCheck($version));
     }
@@ -124,11 +128,51 @@ class Cve202648356PatchCheckTest extends TestCase
     public static function patchedVersions(): array
     {
         return [
-            '2.4.4-p18 patched' => ['2.4.4-p18'],
-            '2.4.6-p15 patched' => ['2.4.6-p15'],
-            '2.4.8-p5 patched' => ['2.4.8-p5'],
             '2.4.9 patched' => ['2.4.9'],
             '2.4.10-alpha1 unaffected' => ['2.4.10-alpha1'],
+        ];
+    }
+
+    /**
+     * @dataProvider patchedVersionsWithoutUploadChange
+     */
+    public function testPatchedStoreWithoutUploadChangeGetsOneInfoFinding(string $version): void
+    {
+        $this->installAll('patched');
+
+        $findings = $this->runCheck($version);
+
+        self::assertCount(1, $findings);
+        self::assertSame('IC-004', $findings[0]['id']);
+        self::assertSame(Severity::INFO, $findings[0]['severity']);
+        self::assertStringContainsString('patch is applied', $findings[0]['title']);
+
+        $evidence = $findings[0]['evidence'];
+        self::assertSame($version, $evidence['version']);
+        self::assertSame(self::UPLOAD_CHANGE_FILE, $evidence['missing_file']);
+        self::assertSame(
+            array_fill_keys(array_values(self::TARGETS), Cve202648356PatchCheck::STATE_PATCHED),
+            $evidence['files']
+        );
+        self::assertStringContainsString('Adobe states that it fixes', $evidence['explanation']);
+        self::assertStringContainsString('GHSA-p3ch-8535-fp8j', $evidence['explanation']);
+        self::assertStringContainsString('has not found that the store is vulnerable', $evidence['explanation']);
+        self::assertStringContainsString('pub/media/custom_options/', $evidence['remediation']);
+        self::assertStringContainsString('WAF rule', $evidence['remediation']);
+        // The store already has the patch, so do not tell it to apply the patch.
+        self::assertStringNotContainsString('isolated patch', $evidence['remediation']);
+    }
+
+    /**
+     * @return array<string,array{string}>
+     */
+    public static function patchedVersionsWithoutUploadChange(): array
+    {
+        return [
+            '2.4.4-p18' => ['2.4.4-p18'],
+            '2.4.6-p15' => ['2.4.6-p15'],
+            '2.4.7-p10' => ['2.4.7-p10'],
+            '2.4.8-p5' => ['2.4.8-p5'],
         ];
     }
 
