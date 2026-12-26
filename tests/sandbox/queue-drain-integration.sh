@@ -27,6 +27,14 @@
 #      the default `db`. File locks are not re-entrant within a process.
 #   5. A queued scan with Magento's own consumers_runner active, and the
 #      consumer process it starts goes away again.
+#   6. Two overlapping scans, with the `db` and the `file` lock provider:
+#      the drain job runs scan A while consumers_runner picks up scan B.
+#      B waits instead of being put back on the queue in a tight loop, runs
+#      after A, and never alongside it. See IronCartLabs/IronCartM2#270.
+#      Prints how many queue messages, queue rows and log lines one wait
+#      costs.
+#   7. A scan process killed half way: the next queued scan still runs.
+#      Prints the state the killed run is left in.
 #
 # No scan is uploaded and no outbound request is made: the hosted features
 # stay at their default (off).
@@ -40,6 +48,8 @@ DRAIN_JOB=ironcart_scan_consumer_drain
 IDLE_TICK_TIMEOUT=45
 IDLE_JOB_MAX_SECONDS=10
 SCAN_TICK_TIMEOUT=240
+OVERLAP_SECONDS=25
+OVERLAP_MAX_REQUEUES=2
 failures=0
 
 query() {
@@ -164,6 +174,99 @@ if [ "${gone}" -eq 1 ]; then
 else
     fail "the ironcartScanRunConsumer process started by consumers_runner is still waiting on an empty queue after 60s."
 fi
+
+# Sandbox scans take about a second. To get a long one, block writes to the
+# findings table: the scan is then really `running` and holds the scan lock
+# until the table is released.
+stall_scans() {
+    query "LOCK TABLES ironcart_scan_finding READ; SELECT SLEEP($1); UNLOCK TABLES" </dev/null >/dev/null &
+    stall_pid=$!
+    sleep 2
+}
+
+# Run the drain job in the background and wait until run $1 is `running`.
+start_drain() {
+    (tick ironcart_scan "${DRAIN_JOB}" "${SCAN_TICK_TIMEOUT}") </dev/null &
+    drain_pid=$!
+    for _ in $(seq 1 40); do
+        if [ "$(run_status "$1")" = running ]; then
+            return
+        fi
+        sleep 0.2
+    done
+    fail "run $1 did not start."
+}
+
+count_rows() {
+    query "SELECT COUNT(*) FROM $1"
+}
+
+count_requeue_log_lines() {
+    "${COMPOSE[@]}" exec -T magento bash -c 'cat var/log/*.log 2>/dev/null | grep -c "re-publishing message" || true'
+}
+
+overlap_case() {
+    local label="overlapping scans, $1 lock provider" a b messages statuses locks lines requeues status order
+    stall_scans "${OVERLAP_SECONDS}"
+    a="$(publish_scan)"
+    start_drain "${a}"
+    b="$(publish_scan)"
+    messages="$(count_rows queue_message)"
+    statuses="$(count_rows queue_message_status)"
+    locks="$(count_rows queue_lock)"
+    lines="$(count_requeue_log_lines)"
+    tick consumers consumers_runner "${SCAN_TICK_TIMEOUT}"
+    wait "${stall_pid}" "${drain_pid}"
+    for _ in $(seq 1 30); do
+        status="$(run_status "${b}")"
+        case "${status}" in succeeded | failed) break ;; esac
+        sleep 2
+    done
+    requeues=$(($(count_rows queue_message) - messages))
+    echo "MEASURED: ${label}: requeues=${requeues}" \
+        "queue_message_status rows=$(($(count_rows queue_message_status) - statuses))" \
+        "queue_lock rows=$(($(count_rows queue_lock) - locks))" \
+        "log lines=$(($(count_requeue_log_lines) - lines))"
+    query "SELECT entity_id, status, started_at, finished_at FROM ironcart_scan_run WHERE entity_id IN (${a}, ${b})"
+    if [ "${requeues}" -gt "${OVERLAP_MAX_REQUEUES}" ]; then
+        fail "${label}: one waiting scan was put back on the queue ${requeues} times, expected at most ${OVERLAP_MAX_REQUEUES} (see IronCartLabs/IronCartM2#270)."
+    fi
+    expect_status "${label}, first scan" "${a}" succeeded
+    expect_status "${label}, waiting scan" "${b}" succeeded
+    order="$(query "SELECT b.started_at >= a.finished_at FROM ironcart_scan_run a, ironcart_scan_run b WHERE a.entity_id = ${a} AND b.entity_id = ${b}")"
+    if [ "${order}" = 1 ]; then
+        echo "OK: ${label}: the second scan started after the first ended"
+    else
+        fail "${label}: the two scans ran at the same time."
+    fi
+}
+
+echo "=== 6. two overlapping scans"
+overlap_case db
+magento setup:config:set -n --lock-provider=file --lock-file-path=/var/www/html/var/ironcart-test-locks
+overlap_case file
+magento setup:config:set -n --lock-provider=db
+
+echo "=== 7. scan process killed half way"
+stall_scans 10
+killed="$(publish_scan)"
+start_drain "${killed}"
+"${COMPOSE[@]}" exec -T magento bash -c '
+    for dir in /proc/[0-9]*; do
+        cmd="$(tr "\0" " " < "${dir}/cmdline" 2>/dev/null || true)"
+        case "${cmd}" in
+            *"for dir in"* | timeout*) ;;
+            *"cron:run --group=ironcart_scan"*) kill -9 "${dir#/proc/}" && echo "killed: ${cmd}" ;;
+        esac
+    done
+'
+wait "${stall_pid}" "${drain_pid}"
+next="$(publish_scan)"
+tick ironcart_scan "${DRAIN_JOB}" "${SCAN_TICK_TIMEOUT}"
+expect_status "scan queued after a crash" "${next}" succeeded
+tick ironcart_scan "${DRAIN_JOB}" "${SCAN_TICK_TIMEOUT}"
+echo "MEASURED: killed run ${killed}: row=$(run_status "${killed}"), its queue message status=$(query "SELECT s.status FROM queue_message_status s JOIN queue_message m ON m.id = s.message_id WHERE m.topic_name = 'ironcart.scan.run' AND m.body LIKE '%${killed}%' ORDER BY s.id DESC LIMIT 1") (3 = in progress, 4 = complete)"
+query "DELETE FROM ironcart_scan_run WHERE entity_id = ${killed}"
 
 echo "--- var/log/ironcart_scan.log (tail):"
 "${COMPOSE[@]}" exec -T magento bash -c 'tail -n 20 var/log/ironcart_scan.log 2>/dev/null || echo "(no such file)"'
