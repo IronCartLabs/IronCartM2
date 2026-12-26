@@ -33,8 +33,8 @@
  *   - no `graphql/disable_introspection` key in `app/etc/env.php`, which
  *     is the stock state (so IC-921 fires),
  *   - no `di.xml` override of `QueryComplexityLimiter`'s `queryDepth` /
- *     `queryComplexity`, again the stock state (so IC-922 reads 20 / 300
- *     and stays silent),
+ *     `queryComplexity`, again the stock state (so IC-922 reads 20 / 300,
+ *     or 20 / 1000 from Magento 2.4.8, and stays silent),
  *   - `Graycore_Cors` not installed (so IC-923 reports "not checked" at
  *     info, whatever `web/graphql/cors_allowed_origins` holds).
  *
@@ -105,9 +105,10 @@ if (!$ic921Hit) {
 }
 echo "pwa-integration: IC-921 OK\n";
 
-// 3. IC-922: stock DI arguments (queryDepth 20, queryComplexity 300) must
-//    be read from the real object-manager configuration and produce no
-//    finding. An info "not checked" finding here means the DI read failed.
+// 3. IC-922: stock DI arguments (queryDepth 20, queryComplexity 300, or
+//    1000 from Magento 2.4.8) must be read from the real object-manager
+//    configuration and produce no finding. An info "not checked" finding
+//    here means the DI read failed.
 $ic922 = $objectManager->get(GraphQlQueryComplexityCheck::class);
 $ic922Findings = $ic922->run();
 if ($ic922Findings !== []) {
