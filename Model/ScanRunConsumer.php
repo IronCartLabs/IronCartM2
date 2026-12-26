@@ -12,23 +12,21 @@
  * findings + terminal status.
  *
  * Concurrency contract (IronCartLabs/IronCartM2#155):
- *   - On entry the handler try-locks {@see self::LOCK_NAME} with a
- *     0-second timeout. This is the SAME named lock that
- *     {@see \IronCart\Scan\Cron\DrainScanConsumer} checks, so any
- *     driver of this consumer — our cron job, an operator-run
- *     `queue:consumers:start` supervisor, OR Magento core's built-in
- *     `consumers_runner` cron group — passes through one collapse
- *     point. If two consumer PROCESSES happen to claim different
- *     messages out of the DB queue at the same minute, the second one
- *     bounces its message back onto the topic instead of running
- *     `scanEngineRunner->runAndReport()` in parallel.
- *   - The bounced message keeps its original payload; the run row
- *     stays at `queued`. The bounce-retry budget is naturally bounded
- *     because the racing consumer holds the lock for at most one scan
- *     (typically a handful of seconds), after which the next tick
- *     succeeds. We DON'T track a republish counter — the DB queue's
- *     row-locking guarantees each message goes to exactly one
- *     consumer per attempt, so the bounce loop self-terminates.
+ *   - Before a scan the handler takes {@see self::LOCK_NAME}, whichever
+ *     process drives this consumer: our cron job
+ *     ({@see \IronCart\Scan\Cron\DrainScanConsumer}, which only checks
+ *     the lock), an operator-run `queue:consumers:start` supervisor, or
+ *     Magento core's `consumers_runner` cron group. Two processes that
+ *     hold different messages therefore run their scans one after the
+ *     other, never in parallel.
+ *   - If another scan is running, the handler waits for it, for at most
+ *     {@see self::LOCK_WAIT_SECONDS}. Only then does it put its message
+ *     back on the topic and return, so one long scan costs a waiting run
+ *     about one requeue per minute. The run row stays `queued`.
+ *   - The wait is what keeps this from looping. The same process usually
+ *     takes the message it has just put back, at once, so without a wait
+ *     it requeues at full speed until the other scan ends
+ *     (IronCartLabs/IronCartM2#270).
  *
  * Failure-mode contract:
  *   - On any throwable inside `runScan()`: status -> failed,
@@ -83,6 +81,12 @@ class ScanRunConsumer
      * drift fails CI under the unit cell.
      */
     public const LOCK_NAME = 'ironcart_scan_consumer_drain';
+
+    /**
+     * How long a run waits for another scan to finish before its message
+     * goes back on the queue. Must stay above 0; see the file docblock.
+     */
+    public const LOCK_WAIT_SECONDS = 60;
 
     public function __construct(
         private readonly ScanRunFactory $scanRunFactory,
@@ -154,13 +158,13 @@ class ScanRunConsumer
         // exactly one consumer per attempt, but two consumer PROCESSES
         // claiming two *different* messages at the same minute would
         // otherwise run `runScan()` in parallel and double the
-        // wall-clock cost of the file-integrity walk. Try-lock with a
-        // 0s timeout so we fail fast: if the other process holds the
-        // lock, bounce this message back onto the topic and ACK so
-        // the queue framework doesn't mark it failed.
-        if (!$this->lockManager->lock(self::LOCK_NAME, 0)) {
+        // wall-clock cost of the file-integrity walk. Wait for the
+        // other scan; if it outlasts the wait, put this message back
+        // on the topic and ACK so the queue framework doesn't mark it
+        // failed.
+        if (!$this->lockManager->lock(self::LOCK_NAME, self::LOCK_WAIT_SECONDS)) {
             $this->logger->info(
-                'IronCart_Scan: scan-run handler skipped — drain lock held'
+                'IronCart_Scan: scan-run handler gave up waiting — drain lock held'
                 . ' by another consumer process; re-publishing message.',
                 [
                     'lock_name' => self::LOCK_NAME,
