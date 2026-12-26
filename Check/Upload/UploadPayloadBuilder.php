@@ -94,7 +94,7 @@ class UploadPayloadBuilder
         private readonly ProductMetadataInterface $productMetadata,
         private readonly ComposerLockReader $composerLockReader,
         private readonly ScopeConfigInterface $scopeConfig,
-        private readonly ModuleVersion $moduleVersion,
+        private readonly ModuleVersion $installedVersion,
         private readonly StorefrontStore $storefrontStore,
         private readonly ?LicenseConfig $licenseConfig = null
     ) {
@@ -152,16 +152,16 @@ class UploadPayloadBuilder
             ));
         }
 
-        $moduleVersion = $this->moduleVersion->get();
+        $installedVersion = $this->installedVersion->get();
 
         $payload = [
             'schema_version' => self::SCHEMA_VERSION,
-            'source' => 'ironcart-magento-scan/' . $moduleVersion,
+            'source' => 'ironcart-magento-scan/' . $installedVersion,
             'store' => [
                 'base_url' => $this->normaliseBaseUrl($this->resolveBaseUrl()),
                 'magento_version' => (string) $this->productMetadata->getVersion(),
                 'magento_edition' => strtolower((string) $this->productMetadata->getEdition()),
-                'module_version' => $moduleVersion,
+                'module_version' => $installedVersion,
                 'composer_packages' => $packages,
             ],
             'findings' => $this->reshapeFindings($findings),

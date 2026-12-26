@@ -668,6 +668,8 @@ jobs:
               --cache-backend-redis-server=redis
             bin/magento module:enable IronCart_Scan
             bin/magento setup:upgrade
+            # Exits 2 if our tables still differ from db_schema.xml (#298).
+            bin/magento setup:db:status
           '
 
       - name: "Assert the Recon sender against a local HTTPS stub (#254)"
@@ -1042,6 +1044,8 @@ jobs:
               --session-save-redis-host=redis \
               --cache-backend=redis \
               --cache-backend-redis-server=redis
+            # Baseline for #298: clean before the module is added.
+            bin/magento setup:db:status
           '
 
       - name: Install module via composer require (path repo, in-container)
@@ -1151,6 +1155,8 @@ jobs:
             cd /var/www/html
             bin/magento module:enable IronCart_Scan
             bin/magento setup:upgrade
+            # Exits 2 if our tables still differ from db_schema.xml (#298).
+            bin/magento setup:db:status
           '
 
       - name: Run ironcart:scan and assert exit 0 + valid JSON
@@ -1431,6 +1437,8 @@ jobs:
               --cache-backend-redis-server=redis
             bin/magento module:enable IronCart_Scan
             bin/magento setup:upgrade
+            # Exits 2 if our tables still differ from db_schema.xml (#298).
+            bin/magento setup:db:status
           '
 
       - name: Run ironcart:scan and assert exit 0 + valid JSON
@@ -1760,6 +1768,8 @@ jobs:
               --cache-backend-redis-server=redis
             bin/magento module:enable IronCart_Scan
             bin/magento setup:upgrade
+            # Exits 2 if our tables still differ from db_schema.xml (#298).
+            bin/magento setup:db:status
           '
 
       - name: "Assert the Recon sender against a local HTTPS stub (#254)"

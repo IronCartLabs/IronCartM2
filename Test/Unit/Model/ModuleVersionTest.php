@@ -12,7 +12,8 @@
  *   - `etc/module.xml` and `composer.json` (`extra.module-version`) state
  *     the same version, so a release that bumps only one of them fails
  *     here;
- *   - `etc/di.xml` carries no hard-coded `moduleVersion` argument.
+ *   - `etc/di.xml` carries no hard-coded `moduleVersion` argument;
+ *   - the upload classes do not reuse that argument name (#297).
  *
  * @copyright Copyright (c) Ironcart (https://ironcart.dev)
  * @license   MIT
@@ -22,6 +23,8 @@ declare(strict_types=1);
 
 namespace IronCart\Scan\Test\Unit\Model;
 
+use IronCart\Scan\Check\Upload\UploadPayloadBuilder;
+use IronCart\Scan\Check\Upload\UploadRunner;
 use IronCart\Scan\Model\ModuleVersion;
 use Magento\Framework\Module\ModuleListInterface;
 use PHPUnit\Framework\TestCase;
@@ -105,5 +108,36 @@ class ModuleVersionTest extends TestCase
             'etc/di.xml must not pass a literal moduleVersion. The upload path reads the version '
             . 'through IronCart\Scan\Model\ModuleVersion; a literal here stayed at 1.2.0 from v1.2.0 to v1.6.3.'
         );
+    }
+
+    /**
+     * v1.6.3 passed the string `1.2.0` as `moduleVersion` to these classes in
+     * `etc/di.xml`. After a Composer update Magento still has that value in its
+     * config cache. An argument of the same name but another type makes every
+     * `bin/magento` command fail, `setup:upgrade` included (#297).
+     *
+     * @dataProvider classesThatHadALiteralModuleVersion
+     *
+     * @param class-string $class
+     */
+    public function testArgumentNameFromOlderReleasesIsNotReused(string $class): void
+    {
+        $names = array_map(
+            static fn (\ReflectionParameter $parameter): string => $parameter->getName(),
+            (new \ReflectionMethod($class, '__construct'))->getParameters()
+        );
+
+        self::assertNotContains('moduleVersion', $names);
+    }
+
+    /**
+     * @return array<string,array{0:class-string}>
+     */
+    public static function classesThatHadALiteralModuleVersion(): array
+    {
+        return [
+            'UploadPayloadBuilder' => [UploadPayloadBuilder::class],
+            'UploadRunner' => [UploadRunner::class],
+        ];
     }
 }
