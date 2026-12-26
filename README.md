@@ -191,6 +191,8 @@ The job runs in the `ironcart_scan` cron group, declared in `etc/cron_groups.xml
 
 `bin/magento cron:run --group=ironcart_scan` only runs jobs whose scheduled time has arrived, so it is not a manual trigger. To test the upload now, run `bin/magento ironcart:scan --upload`. To confirm the job is being scheduled, look for `ironcart_scan_upload_cron` rows in the `cron_schedule` table shortly before the scheduled time (Magento schedules 20 minutes ahead).
 
+**Using both command-line and scheduled uploads can give two store entries.** ironcart.dev identifies a store by its base URL. A command-line upload with `MAGE_RUN_CODE` set to another store sends that store's URL, while a scheduled upload always sends the default store view's URL. If the two URLs differ, ironcart.dev lists the install as two stores. To keep one entry, run the command-line upload without `MAGE_RUN_CODE`.
+
 Each run logs a single outcome line to `var/log/ironcart_scan.log`:
 
 ```
@@ -232,7 +234,7 @@ User=www-data
 WorkingDirectory=/var/www/magento
 ```
 
-The legacy `cron_consumers_runner` edit in `app/etc/env.php` is no longer necessary for this module. On installs where the `consumers_runner` cron group IS active (Magento's default), the consumer's per-message handler takes the same `ironcart_scan_consumer_drain` named lock so the module's drain cron and core's consumer-runner can coexist without double-processing a queued scan — only one process executes `checkRegistry->runAll()` at a time across all drivers. See [IronCartM2#155](https://github.com/IronCartLabs/IronCartM2/issues/155) for the race-close details.
+The legacy `cron_consumers_runner` edit in `app/etc/env.php` is no longer necessary for this module. On installs where the `consumers_runner` cron group IS active (Magento's default), the consumer's per-message handler takes the `ironcart_scan_consumer_drain` named lock so the module's drain cron and core's consumer-runner can coexist without double-processing a queued scan — only one process executes `checkRegistry->runAll()` at a time across all drivers. If two scans overlap, the second waits for the first; after a minute of waiting it goes back on the queue and is picked up again. See [IronCartM2#155](https://github.com/IronCartLabs/IronCartM2/issues/155) for the race-close details.
 
 ### Detection: the stuck-QUEUED admin notice
 

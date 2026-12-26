@@ -100,7 +100,7 @@ class ScanRunConsumerLockTest extends TestCase
         $lockManager = $this->createMock(LockManagerInterface::class);
         $lockManager->expects(self::once())
             ->method('lock')
-            ->with(ScanRunConsumer::LOCK_NAME, 0)
+            ->with(ScanRunConsumer::LOCK_NAME, ScanRunConsumer::LOCK_WAIT_SECONDS)
             ->willReturn(false);
         // No unlock when we never acquired the lock.
         $lockManager->expects(self::never())->method('unlock');
@@ -145,7 +145,7 @@ class ScanRunConsumerLockTest extends TestCase
         $lockManager = $this->createMock(LockManagerInterface::class);
         $lockManager->expects(self::once())
             ->method('lock')
-            ->with(ScanRunConsumer::LOCK_NAME, 0)
+            ->with(ScanRunConsumer::LOCK_NAME, ScanRunConsumer::LOCK_WAIT_SECONDS)
             ->willReturn(true);
         $lockManager->expects(self::once())
             ->method('unlock')
