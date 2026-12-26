@@ -14,7 +14,7 @@
  * Concurrency contract (IronCartLabs/IronCartM2#155):
  *   - On entry the handler try-locks {@see self::LOCK_NAME} with a
  *     0-second timeout. This is the SAME named lock that
- *     {@see \IronCart\Scan\Cron\DrainScanConsumer} contends on, so any
+ *     {@see \IronCart\Scan\Cron\DrainScanConsumer} checks, so any
  *     driver of this consumer — our cron job, an operator-run
  *     `queue:consumers:start` supervisor, OR Magento core's built-in
  *     `consumers_runner` cron group — passes through one collapse

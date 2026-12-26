@@ -43,11 +43,9 @@
          / NO operator edits to app/etc/env.php and NO long-lived
          / supervisor process required.
          /
-         / The handler try-locks `ironcart_scan_consumer_drain` with a
-         / 0s timeout — if an operator IS running the supervisor
-         / (`bin/magento queue:consumers:start ironcartScanRunConsumer`)
-         / under the same lock, the cron tick exits clean and the
-         / supervisor keeps draining as before. No double-processing.
+         / The handler returns at once when no scan is queued, and skips
+         / the tick while another process (a supervisor or core's
+         / `consumers_runner`) is running a scan. No double-processing.
         -->
         <job name="ironcart_scan_consumer_drain"
              instance="IronCart\Scan\Cron\DrainScanConsumer"
