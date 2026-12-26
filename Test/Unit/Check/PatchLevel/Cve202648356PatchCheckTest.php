@@ -242,6 +242,63 @@ class Cve202648356PatchCheckTest extends TestCase
         );
     }
 
+    /**
+     * @dataProvider commentedOutFixes
+     */
+    public function testCommentedOutFixIsNotReportedAsPatched(string $fixture, string $line, string $comment): void
+    {
+        $patched = $this->fixture('patched', $fixture);
+        self::assertStringContainsString($line, $patched);
+        $this->installAll('patched');
+        $this->sandbox->writeFile(self::TARGETS[$fixture], str_replace($line, $comment, $patched));
+
+        $findings = $this->runCheck('2.4.9');
+
+        self::assertCount(1, $findings);
+        self::assertSame(Severity::INFO, $findings[0]['severity']);
+        self::assertSame(
+            [self::TARGETS[$fixture]],
+            array_keys($findings[0]['evidence']['files'], Cve202648356PatchCheck::STATE_UNKNOWN, true)
+        );
+    }
+
+    /**
+     * @return array<string,array{string,string,string}>
+     */
+    public static function commentedOutFixes(): array
+    {
+        $guest = '$this->getGuestCart->checkIsGuestCart((int)$quote->getCustomerId(), $cartId);';
+        $item = '$safeQty = is_finite($rawQty) ? $rawQty : 0.0;';
+        $customer = "        </customer>\n    </default>\n";
+
+        return [
+            'store config' => ['store-config.xml.txt', '<php8>php8</php8>', '<!-- <php8>php8</php8> -->'],
+            'customer config' => ['customer-config.xml.txt', $customer, "<!--\n" . $customer . "-->\n"],
+            'guest cart' => ['GuestCartRepository.php.txt', $guest, '// ' . $guest],
+            'stock item' => ['Item.php.txt', $item, '// ' . $item],
+        ];
+    }
+
+    public function testCrlfFilesAreClassifiedLikeLfFiles(): void
+    {
+        foreach (self::TARGETS as $fixture => $target) {
+            $this->sandbox->writeFile($target, str_replace("\n", "\r\n", $this->fixture('patched', $fixture)));
+        }
+        $this->sandbox->writeFile(self::UPLOAD_CHANGE_FILE, "<?php\n");
+        self::assertSame([], $this->runCheck('2.4.9'));
+
+        foreach (self::TARGETS as $fixture => $target) {
+            $this->sandbox->writeFile($target, str_replace("\n", "\r\n", $this->fixture('vulnerable', $fixture)));
+        }
+        $findings = $this->runCheck('2.4.9');
+        self::assertCount(1, $findings);
+        self::assertSame(Severity::CRITICAL, $findings[0]['severity']);
+        self::assertSame(
+            array_fill_keys(array_values(self::TARGETS), Cve202648356PatchCheck::STATE_VULNERABLE),
+            $findings[0]['evidence']['files']
+        );
+    }
+
     public function testFileCarryingBothMarkersIsUnknownNotPatched(): void
     {
         $this->installAll('patched');

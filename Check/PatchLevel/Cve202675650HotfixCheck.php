@@ -16,8 +16,11 @@
  * byte-identical added / removed lines, so the markers below are
  * independent of the Magento line. Only files where the hotfix REMOVES a
  * line are used, so both states are positively identified — a vulnerable
- * verdict is never inferred from a marker's absence. No Adobe patch content
- * is bundled beyond these single-line markers.
+ * verdict is never inferred from a marker's absence. A patched verdict needs
+ * the whole block that holds the fix, unbroken, so a commented-out or altered
+ * line in it is not reported as patched (#302). A file with the old code and
+ * any trace of the new line is unknown. No Adobe patch content is bundled
+ * beyond these markers and blocks.
  *
  * Findings:
  *
@@ -80,31 +83,79 @@ class Cve202675650HotfixCheck implements CheckInterface
 
     /**
      * Signature files, relative to the Magento root, with the single-line
-     * marker the hotfix removes (`vulnerable`) and adds (`patched`).
+     * marker the hotfix removes (`vulnerable`) and adds (`patched`), and the
+     * whole lines around the fix (`block`), with an unchanged line on each
+     * side.
      *
-     * @var array<string,array{vulnerable:string,patched:string}>
+     * @var array<string,array{vulnerable:string,patched:string,block:list<string>}>
      */
     private const SIGNATURES = [
         'vendor/magento/framework/View/Element/BlockFactory.php' => [
             'vulnerable' => 'if (!$block instanceof BlockInterface) {',
             'patched' => 'if (!is_a($resolvedType, BlockInterface::class, true)) {',
+            'block' => [
+                '        $blockName = ltrim($blockName, \'\\\\\');',
+                '        $resolvedType = $this->objectManagerConfig->getInstanceType(',
+                '            $this->objectManagerConfig->getPreference($blockName)',
+                '        );',
+                '        if (!is_a($resolvedType, BlockInterface::class, true)) {',
+                '            throw new \LogicException($blockName . \' does not implement BlockInterface\');',
+                '        }',
+                '        $block = $this->objectManager->create($blockName, $arguments);',
+                '        if ($block instanceof Template) {',
+            ],
         ],
         'vendor/magento/module-backend/Model/Widget/Grid/Row/UrlGeneratorFactory.php' => [
             'vulnerable' => 'if (false === $rowUrlGenerator instanceof '
                 . '\Magento\Backend\Model\Widget\Grid\Row\GeneratorInterface) {',
             'patched' => 'if (!is_a($generatorClassName, '
                 . '\Magento\Backend\Model\Widget\Grid\Row\GeneratorInterface::class, true)) {',
+            'block' => [
+                '    public function createUrlGenerator($generatorClassName, array $arguments = [])',
+                '    {',
+                '        // Validate the type BEFORE instantiation.',
+                '        if (!is_a($generatorClassName, '
+                    . '\Magento\Backend\Model\Widget\Grid\Row\GeneratorInterface::class, true)) {',
+                '            throw new \InvalidArgumentException(\'Passed wrong parameters\');',
+                '        }',
+                '',
+                '        return $this->_objectManager->create($generatorClassName, $arguments);',
+                '    }',
+            ],
         ],
         'vendor/magento/framework/Webapi/ErrorProcessor.php' => [
             'vulnerable' => '$this->directoryWrite->writeFile(\'report/api/\' . $reportId, '
                 . '$this->serializer->serialize($reportData));',
             'patched' => 'self::REPORT_EXECUTION_GUARD . PHP_EOL . $this->serializer->serialize($reportData)',
+            'block' => [
+                '        $reportId = abs((int)(microtime(true) * random_int(100, 1000)));',
+                '        if (is_string($reportData)) {',
+                '            $reportData = str_replace(\'<?\', \'< ?\', $reportData);',
+                '        }',
+                '        $this->directoryWrite->writeFile(',
+                '            \'report/api/\' . $reportId,',
+                '            self::REPORT_EXECUTION_GUARD . PHP_EOL . $this->serializer->serialize($reportData)',
+                '        );',
+                '        return $reportId;',
+            ],
         ],
         'pub/errors/processor.php' => [
             'vulnerable' => '@file_put_contents($this->_reportFile, '
                 . '$this->serializer->serialize($reportData). PHP_EOL);',
             'patched' => 'self::REPORT_EXECUTION_GUARD . PHP_EOL . '
                 . '$this->serializer->serialize($reportData) . PHP_EOL',
+            'block' => [
+                '        $this->_setReportData($reportData);',
+                '',
+                '        $reportData = $this->sanitizeReportData($reportData);',
+                '        @file_put_contents(',
+                '            $this->_reportFile,',
+                '            self::REPORT_EXECUTION_GUARD . PHP_EOL . '
+                    . '$this->serializer->serialize($reportData) . PHP_EOL',
+                '        );',
+                '',
+                '        if (isset($reportData[\'skin\']) && self::DEFAULT_SKIN != $reportData[\'skin\']) {',
+            ],
         ],
     ];
 
@@ -155,7 +206,7 @@ class Cve202675650HotfixCheck implements CheckInterface
     /**
      * Classify one signature file.
      *
-     * @param array{vulnerable:string,patched:string} $markers
+     * @param array{vulnerable:string,patched:string,block:list<string>} $markers
      */
     private function classify(string $absolute, array $markers): string
     {
@@ -168,14 +219,17 @@ class Cve202675650HotfixCheck implements CheckInterface
             return self::STATE_UNKNOWN;
         }
 
+        $source = str_replace("\r\n", "\n", $source);
         $vulnerable = str_contains($source, $markers['vulnerable']);
-        $patched = str_contains($source, $markers['patched']);
+        $patched = str_contains($source, "\n" . implode("\n", $markers['block']) . "\n");
 
         if ($patched && !$vulnerable) {
             return self::STATE_PATCHED;
         }
 
-        if ($vulnerable && !$patched) {
+        // Old code next to a trace of the fix is not enough for a critical: the
+        // old line may only be left in a comment.
+        if ($vulnerable && !str_contains($source, $markers['patched'])) {
             return self::STATE_VULNERABLE;
         }
 

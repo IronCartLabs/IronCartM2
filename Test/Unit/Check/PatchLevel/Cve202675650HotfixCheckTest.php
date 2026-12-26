@@ -125,6 +125,90 @@ class Cve202675650HotfixCheckTest extends TestCase
         );
     }
 
+    /**
+     * @dataProvider commentedOutFixes
+     */
+    public function testCommentedOutFixIsNotReportedAsPatched(string $fixture, string $line, string $comment): void
+    {
+        $patched = $this->fixture('patched', $fixture);
+        self::assertStringContainsString($line, $patched);
+        $this->install(array_fill_keys(array_keys(self::TARGETS), 'patched'));
+        $this->sandbox->writeFile(self::TARGETS[$fixture], str_replace($line, $comment, $patched));
+
+        $findings = $this->runCheck();
+
+        self::assertCount(1, $findings);
+        self::assertSame(Severity::INFO, $findings[0]['severity']);
+        self::assertSame(
+            [self::TARGETS[$fixture]],
+            array_keys($findings[0]['evidence']['files'], Cve202675650HotfixCheck::STATE_UNKNOWN, true)
+        );
+    }
+
+    /**
+     * @return array<string,array{string,string,string}>
+     */
+    public static function commentedOutFixes(): array
+    {
+        $cases = [];
+        $lines = [
+            'BlockFactory.php.txt' => 'if (!is_a($resolvedType, BlockInterface::class, true)) {',
+            'UrlGeneratorFactory.php.txt' => 'if (!is_a($generatorClassName, '
+                . '\Magento\Backend\Model\Widget\Grid\Row\GeneratorInterface::class, true)) {',
+            'ErrorProcessor.php.txt' => 'self::REPORT_EXECUTION_GUARD . PHP_EOL . '
+                . '$this->serializer->serialize($reportData)',
+            'processor.php.txt' => 'self::REPORT_EXECUTION_GUARD . PHP_EOL . '
+                . '$this->serializer->serialize($reportData) . PHP_EOL',
+        ];
+        foreach ($lines as $fixture => $line) {
+            $cases[$fixture] = [$fixture, $line, '// ' . $line];
+        }
+
+        return $cases;
+    }
+
+    public function testCrlfFilesAreClassifiedLikeLfFiles(): void
+    {
+        foreach (self::TARGETS as $fixture => $target) {
+            $this->sandbox->writeFile($target, str_replace("\n", "\r\n", $this->fixture('patched', $fixture)));
+        }
+        self::assertSame([], $this->runCheck());
+
+        foreach (self::TARGETS as $fixture => $target) {
+            $this->sandbox->writeFile($target, str_replace("\n", "\r\n", $this->fixture('vulnerable', $fixture)));
+        }
+        $findings = $this->runCheck();
+        self::assertCount(1, $findings);
+        self::assertSame(Severity::CRITICAL, $findings[0]['severity']);
+        self::assertSame(
+            array_fill_keys(array_values(self::TARGETS), Cve202675650HotfixCheck::STATE_VULNERABLE),
+            $findings[0]['evidence']['files']
+        );
+    }
+
+    /**
+     * The fix is in place but customised, and the old line is left in a
+     * comment. Such a store must not turn critical.
+     */
+    public function testOldLineInACommentNextToACustomisedFixIsInfo(): void
+    {
+        $this->install(array_fill_keys(array_keys(self::TARGETS), 'patched'));
+        $fix = '        if (!is_a($resolvedType, BlockInterface::class, true)) {';
+        $this->sandbox->writeFile(
+            self::TARGETS['BlockFactory.php.txt'],
+            str_replace(
+                $fix,
+                "        // if (!\$block instanceof BlockInterface) {\n" . $fix,
+                $this->fixture('patched', 'BlockFactory.php.txt')
+            )
+        );
+
+        $findings = $this->runCheck();
+
+        self::assertCount(1, $findings);
+        self::assertSame(Severity::INFO, $findings[0]['severity']);
+    }
+
     public function testFileCarryingBothMarkersIsUnknownNotPatched(): void
     {
         $this->install(array_fill_keys(array_keys(self::TARGETS), 'patched'));
