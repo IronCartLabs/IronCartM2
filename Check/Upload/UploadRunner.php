@@ -32,7 +32,7 @@ class UploadRunner
         private readonly UploadConfig $config,
         private readonly UploadPayloadBuilder $payloadBuilder,
         private readonly UploadClient $client,
-        private readonly ModuleVersion $moduleVersion
+        private readonly ModuleVersion $installedVersion
     ) {
     }
 
@@ -114,7 +114,7 @@ class UploadRunner
             $this->config->endpoint(),
             $payload,
             $token,
-            'ironcart-magento-scan/' . $this->moduleVersion->get(),
+            'ironcart-magento-scan/' . $this->installedVersion->get(),
             $this->config->allowedHost()
         );
 

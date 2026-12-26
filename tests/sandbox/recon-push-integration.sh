@@ -98,11 +98,14 @@ dry_run() {
     python3 "${WORK}/check-dry-run.py" "${WORK}/dry-run" "${WORK}/dry-run-admin"
 }
 
+# The row is due one minute ago, not now. Magento deletes a pending row whose
+# time is exactly a whole minute, from the current one on, when that minute
+# does not match the job's schedule. "Now" hit that about once in 60 runs (#292).
 run_cron_job() { # stub answers, expected cron_schedule status
     inside "echo '$1' > ${DIR}/answers; : > ${DIR}/requests"
     query "DELETE FROM cron_schedule WHERE job_code = 'ironcart_scan_recon_push';
            INSERT INTO cron_schedule (job_code, status, created_at, scheduled_at)
-           VALUES ('ironcart_scan_recon_push', 'pending', UTC_TIMESTAMP(), UTC_TIMESTAMP())"
+           VALUES ('ironcart_scan_recon_push', 'pending', UTC_TIMESTAMP(), UTC_TIMESTAMP() - INTERVAL 1 MINUTE)"
     inside "timeout 120 php -d curl.cainfo=${DIR}/cert.pem bin/magento cron:run \
         --group=ironcart_scan --bootstrap=standaloneProcessStarted=1" || true
     query "SELECT status, IFNULL(messages, '') FROM cron_schedule

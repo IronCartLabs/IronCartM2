@@ -88,14 +88,27 @@ case "${OUTPUT}" in
     *"Scan uploaded: https://ironcart.dev/scan/stub-view"*) ;;
     *) fail "the output does not show the report link" ;;
 esac
-python3 - "${WORK}/scan.json" <<'PY' || fail "the CVE findings are wrong"
+# Magento's own lockfile holds branch packages from 2.4.8 on. They are not looked
+# up, so IC-061 must name exactly those, and be absent when there are none.
+inside "cat composer.lock" > "${WORK}/composer.lock"
+python3 - "${WORK}/scan.json" "${WORK}/composer.lock" <<'PY' || fail "the CVE findings are wrong"
 import json, sys
 
 findings = [f for f in json.load(open(sys.argv[1]))['findings'] if f['id'] in ('IC-060', 'IC-061')]
 print('CVE findings in the report:', json.dumps(findings, indent=2))
-assert [f['id'] for f in findings] == ['IC-060'], 'expected one IC-060 finding and no IC-061'
+lock = json.load(open(sys.argv[2]))
+branches = sorted(p['name'] for p in lock['packages'] + lock['packages-dev']
+                  if p['version'].lower().startswith('dev-') or p['version'].lower().endswith('-dev'))
+print('packages installed from a branch:', branches)
+assert [f['id'] for f in findings] == ['IC-060'] + (['IC-061'] if branches else []), 'unexpected findings'
 assert findings[0]['severity'] == 'critical', findings[0]['severity']
 assert findings[0]['evidence']['advisory_id'] == 'CVE-2099-0001'
+if branches:
+    evidence = findings[1]['evidence']
+    assert findings[1]['severity'] == 'info', findings[1]['severity']
+    assert evidence['status'] == 'incomplete', evidence
+    assert sorted(evidence['packages']) == branches, evidence
+    assert evidence['unreadable_answers'] == 0, evidence
 PY
 
 echo "=== 2. the CVE endpoint could not look up every package"

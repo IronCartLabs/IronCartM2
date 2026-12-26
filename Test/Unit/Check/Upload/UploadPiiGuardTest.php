@@ -309,6 +309,8 @@ class UploadPiiGuardTest extends TestCase
         $lock = (string) tempnam(sys_get_temp_dir(), 'ironcart-guard-');
         file_put_contents($lock, json_encode(['packages' => [
             ['name' => 'acme/client-project', 'version' => 'dev-feature/x'],
+            ['name' => 'acme/client-project-main', 'version' => 'dev-main'],
+            ['name' => 'acme/client-project-2x', 'version' => '2.x-dev'],
             ['name' => 'vendor/pkg', 'version' => '1.0.0'],
         ]], JSON_THROW_ON_ERROR));
         $findings = (new ComposerCveCheck(
@@ -322,12 +324,15 @@ class UploadPiiGuardTest extends TestCase
         unlink($lock);
 
         self::assertSame(['IC-060', 'IC-061'], array_column($findings, 'id'));
-        self::assertSame(['acme/client-project'], $findings[1]['evidence']['packages']);
+        self::assertSame(
+            ['acme/client-project', 'acme/client-project-main', 'acme/client-project-2x'],
+            $findings[1]['evidence']['packages']
+        );
 
         $uploaded = $this->builder()->build($findings)['findings'];
 
         self::assertStringNotContainsString('client-project', json_encode($uploaded, JSON_THROW_ON_ERROR));
-        self::assertSame(1, $uploaded[1]['evidence']['packages_not_checked']);
+        self::assertSame(3, $uploaded[1]['evidence']['packages_not_checked']);
         self::assertSame('incomplete', $uploaded[1]['evidence']['status']);
         // An advisory names its package in the upload, as it always has.
         self::assertSame('vendor/pkg', $uploaded[0]['evidence']['package']);
